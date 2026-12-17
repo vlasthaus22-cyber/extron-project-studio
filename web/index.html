@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Схема · Extron Project Studio</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Перейти к содержимому</a>
+  <aside class="rail" aria-label="Навигация по студии">
+    <a class="brand" href="#overview" aria-label="Схема — обзор">
+      <span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span><strong>Схема</strong><small>Extron Project Studio</small></span>
+    </a>
+    <div class="rail-body">
+      <p class="rail-heading">Рабочая область</p>
+      <nav id="nav" class="navigation"></nav>
+      <p class="rail-heading projects-heading">Проекты</p>
+      <div id="projects" class="project-switch"></div>
+    </div>
+    <div class="rail-bottom"><span class="offline-dot"></span><span>Локальный режим</span><span class="version">0.1.0</span></div>
+  </aside>
+  <div class="workspace">
+    <header class="toolbar">
+      <div class="breadcrumbs">Студия <span>/</span> <strong id="crumb">Обзор</strong></div>
+      <button id="demo" class="button button-outline small" type="button"></button>
+    </header>
+    <main id="content" class="content" tabindex="-1">
+      <p class="notice" id="status" role="status" hidden></p>
+      <section id="view" aria-label="Рабочая область"></section>
+    </main>
+  </div>
+  <input id="folder" type="file" webkitdirectory multiple hidden>
+  <input id="archive" type="file" accept=".zip,.gs,application/zip" hidden>
+  <dialog id="source-dialog" aria-labelledby="source-title">
+    <div class="dialog-head"><div><p class="eyebrow">Исходный файл</p><h2 id="source-title"></h2></div>
+      <form method="dialog"><button class="button button-outline small" type="submit">Закрыть</button></form></div>
+    <pre id="source-code" class="source" tabindex="0"></pre>
+  </dialog>
+</body>
+</html>

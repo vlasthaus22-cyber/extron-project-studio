@@ -1,0 +1,244 @@
+"""Локальный HTTP-интерфейс Extron Project Studio."""
+
+import argparse
+import json
+import logging
+import re
+import threading
+import uuid
+import webbrowser
+from collections import OrderedDict
+from email import policy
+from email.parser import BytesParser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+from studio.analyze import Analysis, compare
+from studio.changes import command_options, make_plan, pack, parse_request, suggestions
+from studio.project import MAX_UPLOAD, ProjectError, collect_files, read_archive
+
+
+ROOT = Path(__file__).resolve().parent
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+PROJECTS = OrderedDict()
+LOCK = threading.Lock()
+
+
+def register(project):
+    with LOCK:
+        key = uuid.uuid4().hex
+        PROJECTS[key] = project
+        while len(PROJECTS) > 6:
+            PROJECTS.popitem(last=False)
+        return key
+
+
+def load_project(key):
+    with LOCK:
+        if not isinstance(key, str) or key not in PROJECTS:
+            raise ProjectError("Проект отсутствует в текущем сеансе. Загрузите его заново.")
+        PROJECTS.move_to_end(key)
+        return PROJECTS[key]
+
+
+def upload_folder(data, content_type):
+    header = f"MIME-Version: 1.0\r\nContent-Type: {content_type}\r\n\r\n".encode("ascii")
+    form = BytesParser(policy=policy.default).parsebytes(header + data)
+    if not form.is_multipart():
+        raise ProjectError("Не удалось прочитать папку. Выберите папку повторно.")
+    parts = {}
+    for part in form.iter_parts():
+        field = part.get_param("name", header="content-disposition")
+        if field in parts or field is None or part.is_multipart():
+            raise ProjectError("Список файлов папки повреждён.")
+        parts[field] = part.get_payload(decode=True)
+    paths = json.loads(parts.pop("paths", b"[]"))
+    if not isinstance(paths, list) or set(parts) != {f"file{i}" for i in range(len(paths))}:
+        raise ProjectError("Набор загруженных файлов не совпадает с содержимым папки.")
+    return collect_files((path, parts[f"file{i}"]) for i, path in enumerate(paths))
+
+
+def report(project):
+    view = project.view()
+    lines = [f"# {project.name}", "", view["summary"], "",
+             f"Точки входа (по имени файла): {', '.join(view['entryPoints']) or 'не найдены'}.",
+             "", "## Устройства и подключения", ""]
+    for device in view["devices"]:
+        details = "; ".join(f"{field['name']}: {field['value']}" for field in device["fields"])
+        lines.append(f"- **{device['name']}** — {device['kind']}, модель: {device['model']}. "
+                     f"{details}. `{device['path']}:{device['line']}`.")
+    lines.extend(["", "## Модули и логика", ""])
+    for module in project.modules.values():
+        lines.extend([f"### {module.path}", ""])
+        if module.imports:
+            lines.extend(["Зависимости: " + ", ".join(ast_import(module, node) for node in module.imports) + ".", ""])
+        for block in module.blocks:
+            lines.append(f"- **{block['name']}** · {block['kind']}, строка {block['line']}. {block['summary']}")
+            lines.extend(f"  - Строка {action['line']}. {action['text']}." for action in block["actions"])
+        lines.append("")
+    if project.warnings:
+        lines.extend(["## Ошибки разбора", ""])
+        lines.extend(f"- {item['path']}: {item['message']}" for item in project.warnings)
+    return "\n".join(lines)
+
+
+def ast_import(module, node):
+    return "`" + module.text.splitlines()[node.lineno - 1].strip() + "`"
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ExtronStudio/0.1"
+
+    def log_message(self, fmt, *args):
+        if len(args) > 1 and str(args[1]).startswith("5"):
+            logging.error("HTTP %s", args[1])
+
+    def respond(self, data, mime, status=200, filename=None):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if filename:
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(filename, safe='')}")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def json(self, value, status=200):
+        self.respond(json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8", status)
+
+    def valid_origin(self):
+        port = self.server.server_port
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin")
+        return host in {f"127.0.0.1:{port}", f"localhost:{port}"} and origin in {None, f"http://{host}"}
+
+    def body(self, maximum):
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 <= length <= maximum:
+            raise ProjectError("Слишком большой запрос. Для загрузки доступно до 48 МБ.")
+        return self.rfile.read(length)
+
+    def do_GET(self):
+        if not self.valid_origin():
+            self.json({"error": "Доступен только локальный адрес приложения."}, HTTPStatus.FORBIDDEN)
+            return
+        url = urlsplit(self.path)
+        try:
+            if url.path in ASSETS:
+                filename, mime = ASSETS[url.path]
+                self.respond((ROOT / "web" / filename).read_bytes(), mime)
+                return
+            query = parse_qs(url.query)
+            if url.path == "/api/source":
+                project = load_project(query.get("id", [""])[0])
+                path = query.get("path", [""])[0]
+                module = project.modules.get(path)
+                if module is None:
+                    raise ProjectError("Исходник не разобран.")
+                self.json({"code": module.text})
+                return
+            if url.path == "/api/report":
+                project = load_project(query.get("id", [""])[0])
+                self.respond(report(project).encode(), "text/markdown; charset=utf-8", filename="Описание проекта.md")
+                return
+            self.json({"error": "Страница не найдена."}, HTTPStatus.NOT_FOUND)
+        except ProjectError as error:
+            self.json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+
+    def do_POST(self):
+        if not self.valid_origin() or self.headers.get("X-Studio-Request") != "1":
+            self.json({"error": "Запрос должен исходить из окна приложения."}, HTTPStatus.FORBIDDEN)
+            return
+        try:
+            self.action(urlsplit(self.path).path)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+        except ProjectError as error:
+            self.json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
+            self.json({"error": "Не удалось обработать запрос. Проверьте проект или параметры."}, HTTPStatus.BAD_REQUEST)
+        except Exception:
+            logging.exception("Ошибка приложения")
+            self.json({"error": "Неожиданная ошибка приложения. Подробности доступны в окне запуска."},
+                      HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def action(self, action):
+        if action == "/api/upload":
+            raw = self.body(MAX_UPLOAD)
+            name = unquote(self.headers.get("X-Project-Name", "Проект"))[:120]
+            content_type = self.headers.get("Content-Type", "")
+            folder = content_type.startswith("multipart/form-data;")
+            files = upload_folder(raw, content_type) if folder else read_archive(raw, name)
+            project = Analysis(name, files, archived=not folder)
+            self.json({"id": register(project), "project": project.view()})
+            return
+        data = json.loads(self.body(256 * 1024) or b"{}")
+        if action == "/api/demo":
+            response = {}
+            for side, name in (("primary", "Переговорная · демо"), ("secondary", "Учебный зал · демо")):
+                directory = ROOT / "examples" / side
+                files = collect_files((path.relative_to(directory).as_posix(), path.read_bytes())
+                                      for path in directory.rglob("*") if path.is_file() and "__pycache__" not in path.parts)
+                project = Analysis(name, files)
+                response[side] = {"id": register(project), "project": project.view()}
+            self.json(response)
+            return
+        if action == "/api/release":
+            with LOCK:
+                for key in data.get("ids", []):
+                    PROJECTS.pop(key, None)
+            self.json({})
+            return
+        if action == "/api/parse":
+            self.json(parse_request(data.get("text", "")[:4000]))
+            return
+        primary = load_project(data.get("primary"))
+        donor = load_project(data["secondary"]) if data.get("secondary") else None
+        if action == "/api/compare" and donor:
+            self.json(compare(primary, donor))
+        elif action == "/api/options":
+            targets, names = command_options(primary, donor)
+            for target in targets:
+                del target["node"]
+            self.json({"drivers": suggestions(primary, donor, data.get("device")),
+                       "commandTargets": targets, "commandNames": names})
+        elif action in {"/api/preview", "/api/export"}:
+            files, diffs = make_plan(primary, donor, data.get("plan", {}))
+            if action == "/api/preview":
+                self.json({"files": diffs})
+            else:
+                safe_name = re.sub(r"[^\w.-]+", "-", primary.name).strip(".-") or "project"
+                self.respond(pack(files), "application/zip", filename=f"{safe_name}-edited.zip")
+        else:
+            self.json({"error": "Команда недоступна для выбранных проектов."}, HTTPStatus.NOT_FOUND)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Локальная студия проектов Extron Global Scripter")
+    parser.add_argument("--port", type=int, default=0, help="Порт сервера. По умолчанию выбирается свободный.")
+    parser.add_argument("--no-browser", action="store_true", help="Не открывать браузер автоматически.")
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"Extron Project Studio · {url}\nДля завершения нажмите Ctrl+C.", flush=True)
+        if not args.no_browser:
+            threading.Timer(0.25, webbrowser.open, args=(url,)).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nСтудия закрыта.")
+
+
+if __name__ == "__main__":
+    main()

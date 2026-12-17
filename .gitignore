@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+*.zip
+*.gs
+*.gdl
+/uploads/
+/exports/
+/projects/
+/test-results/
