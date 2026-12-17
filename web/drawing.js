@@ -13,6 +13,41 @@ function drawStart() {
   ctx.clearRect(0, 0, r.width, r.height);
   return [ctx, r.width, r.height];
 }
+
+function drawAtlasCover(name) {
+  const [ctx, width, height] = drawStart();
+  // Keep the contours consistent when the same project is opened again.
+  let seed = 0;
+  for (const letter of name) seed = (seed * 31 + letter.codePointAt(0)) % 997;
+  const phase = (seed / 997 - 0.5) * 0.6;
+  ctx.translate(width * 0.47, height * 0.51);
+  ctx.scale(width / 535, height / 460);
+  ctx.lineWidth = 0.85;
+  for (let layer = 0; layer < 90; layer++) {
+    const ratio = layer / 90;
+    const angle = -0.42 + 0.5 * ratio;
+    ctx.beginPath();
+    for (let point = 0; point <= 350; point++) {
+      const t = (point / 350) * 2 * Math.PI;
+      const x =
+        (218 - 101 * ratio) * Math.cos(t) +
+        65 * Math.cos(2 * t + 3.1 * ratio + phase) +
+        18 * Math.cos(3 * t + ratio) -
+        5;
+      const y =
+        (115 - 10 * ratio) * Math.sin(t) +
+        55 * Math.sin(2 * t + 4.9 * ratio) +
+        15 * Math.sin(3 * t + ratio + phase);
+      ctx.lineTo(
+        x * Math.cos(angle) - y * Math.sin(angle) - 40 + 78 * ratio,
+        x * Math.sin(angle) + y * Math.cos(angle) + 54 * ratio,
+      );
+    }
+    ctx.strokeStyle = `rgba(236,245,255,${0.78 - 0.28 * ratio})`;
+    ctx.stroke();
+  }
+}
+
 function drawRoom(focusId, groups, display) {
   const [g, w, h] = drawStart(),
     small = w < 560;

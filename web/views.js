@@ -3,9 +3,12 @@
 const panelControls = new Set(["Button", "Knob", "Slider", "Level", "Label"]);
 const playback = { timer: 0, frame: 0, started: 0 };
 const visual = { device: "", scenario: 0, step: 0 };
+const atlas = { chapter: "scenarios", row: 0 };
 
 function resetVisuals() {
   Object.assign(visual, { device: "", scenario: 0, step: 0 });
+  atlas.chapter = "scenarios";
+  atlas.row = 0;
 }
 
 function deviceGroup(device) {
@@ -38,7 +41,12 @@ function roomData(project) {
 }
 
 function scenarioName(scenario) {
-  const names = { start_meeting: "Начало встречи", power_off: "Выключение", audio_off: "Отключение звука" };
+  const names = {
+    start_meeting: "Начало встречи",
+    power_off: "Выключение",
+    audio_off: "Отключение звука",
+    poll_power: "Опрос питания",
+  };
   return current().demo && Object.hasOwn(names, scenario.name) ? names[scenario.name] : scenario.name;
 }
 
@@ -174,8 +182,11 @@ function sceneData(project, scenario) {
     nodes: [
       [input?.kind || "Запуск", input?.name || scenario.steps[0].text, input],
       [processor?.kind || "Логика проекта", processor?.name || scenario.path, processor],
-      [isScreen(output) ? "Экран" : output?.kind || "Результат",
-        fieldValue(output, "Адрес") || output?.name || step.receiver || step.method || scenario.name, output],
+      [
+        isScreen(output) ? "Экран" : output?.kind || "Результат",
+        fieldValue(output, "Адрес") || output?.name || step.receiver || step.method || scenario.name,
+        output,
+      ],
     ],
   };
 }
@@ -238,6 +249,8 @@ function paintView() {
   } else if (state.page === "studio") {
     cancelAnimationFrame(playback.frame);
     drawStudio(sceneData(current().project, selectedScenario()));
+  } else if (state.page === "atlas") {
+    drawAtlasCover(current().project.name);
   }
 }
 
@@ -286,12 +299,134 @@ function scenarioDetails(scenario, side, activeStep = -1) {
 function deviceUsage(project, device) {
   const mentions = [];
   for (const scenario of project.scenarios) {
-    const steps = scenario.steps.filter(step => stepMatches(step, device));
+    const steps = scenario.steps.filter((step) => stepMatches(step, device));
     if (!steps.length) continue;
-    const actions = steps.map(step => actionTitle(step)).join(" → ");
+    const actions = steps.map((step) => actionTitle(step)).join(" → ");
     mentions.push(`<li><strong>${esc(scenarioName(scenario))}</strong> · ${esc(actions)}</li>`);
   }
   return mentions.length ? `<h3>Участие в сценариях</h3><ul>${mentions.join("")}</ul>` : "";
+}
+
+const atlasChapters = {
+  scenarios: {
+    label: "Сценарии",
+    heading: "Как работает система",
+    empty: "Обработчики и команды не найдены.",
+  },
+  devices: { label: "Устройства", heading: "Что подключено", empty: "Объявления устройств не распознаны." },
+  modules: { label: "Модули", heading: "Из чего состоит проект", empty: "Нет доступных модулей Python." },
+};
+
+function moduleDetails(project, module) {
+  const blocks = project.blocks.filter((block) => block.path === module.path);
+  return `${sourceLink(state.side, module.path, 1)}
+    ${module.doc ? `<p>${esc(module.doc)}</p>` : ""}
+    ${module.imports.length ? `<p>Зависимости · ${module.imports.map((item) => esc(item.name)).join(", ")}</p>` : ""}
+    ${blocks.map((block) => logicCard(block, state.side)).join("")}`;
+}
+
+function atlasEntry(project, item, index) {
+  if (atlas.chapter === "devices") {
+    return `${item.model !== "Не задано" ? `<p>Модель · ${esc(item.model)}</p>` : ""}
+      ${deviceDetails(item, state.side)}
+      <a href="#room" data-atlas-device="${esc(item.id)}">Показать на макете ↗</a>`;
+  }
+  if (atlas.chapter === "modules") return moduleDetails(project, item);
+  const first = item.steps[0];
+  const actions = item.steps.slice(0, 4).map(actionTitle);
+  if (item.steps.length > 4) actions.push("…");
+  return `<p>${esc(actions.join(" → "))}</p>
+    <div class="atlas-links">${sourceLink(state.side, first.path, first.line)}
+      <a href="#studio" data-atlas-scene="${index}">Показать по шагам ↗</a></div>`;
+}
+
+function atlasPage(loaded) {
+  const project = loaded.project;
+  const chapter = atlasChapters[atlas.chapter];
+  const items = project[atlas.chapter];
+  const keys = Object.keys(atlasChapters);
+  const next = keys[(keys.indexOf(atlas.chapter) + 1) % keys.length];
+  const demoRoom = loaded.demo && loaded === state.primary && atlas.chapter === "scenarios";
+  const introduction = {
+    scenarios: demoRoom
+      ? "С панели можно начать встречу и выключить экран. Таймер отдельно запрашивает состояние питания."
+      : `Сценариев в проекте · ${items.length}. Откройте сценарий, чтобы проследить команды по исходному коду.`,
+    devices: `Устройств и элементов управления · ${items.length}. Выберите нужный объект, чтобы посмотреть подключение.`,
+    modules: `Модулей Python · ${items.length}. ${project.entryPoints.length ? "Запуск проекта · " + project.entryPoints.join(", ") : "Файл main.py не найден."}`,
+  };
+  return `<nav aria-label="Разделы атласа">${keys
+    .map(
+      (key) =>
+        `<button data-chapter="${key}" aria-pressed="${key === atlas.chapter}">${atlasChapters[key].label}</button>`,
+    )
+    .join("")}</nav>
+    <div class="atlas-pages">
+      <h2>${demoRoom ? "Как проходит встреча" : chapter.heading}</h2>
+      <p>${esc(items.length ? introduction[atlas.chapter] : chapter.empty)}</p>
+      ${items
+        .map((item, index) => {
+          const open = atlas.row === index;
+          const label =
+            atlas.chapter === "scenarios"
+              ? scenarioName(item)
+              : atlas.chapter === "devices"
+                ? `${item.name} · ${item.kind}`
+                : item.path;
+          return `<div class="atlas-entry">
+          <button data-atlas-row="${index}" aria-expanded="${open}">${esc(label)}<span aria-hidden="true">${open ? "−" : "+"}</span></button>
+          ${open ? `<div class="atlas-detail">${atlasEntry(project, item, index)}</div>` : ""}
+        </div>`;
+        })
+        .join("")}
+    </div>
+    <footer><a href="#review">Диагностика · ${project.issues.length}</a>
+      <button data-chapter="${next}">Далее · ${atlasChapters[next].label} →</button></footer>`;
+}
+
+function atlasView() {
+  const loaded = current();
+  if (!loaded) return noProject();
+  const project = loaded.project;
+  const name = loaded.demo ? project.name.replace(/ · демо$/, "") : project.name;
+  return `<section class="atlas visual" aria-label="Паспорт проекта">
+    <div class="atlas-book">
+      <div class="atlas-cover">
+        <div class="mini">Паспорт проекта &nbsp; / &nbsp; Extron</div>
+        <h1 title="${esc(name)}">${esc(name)}</h1>
+        <p>${loaded.demo ? "Демонстрационный проект" : slotLabel(state.side)}</p>
+        <canvas aria-hidden="true"></canvas>
+        <div class="atlas-signature">Global Scripter</div>
+      </div>
+      <section class="atlas-paper">${atlasPage(loaded)}</section>
+    </div>
+  </section>`;
+}
+
+function navigateAtlas(target) {
+  if (target.hasAttribute("data-atlas-device")) visual.device = target.dataset.atlasDevice;
+  if (target.hasAttribute("data-atlas-scene")) {
+    visual.scenario = Number(target.dataset.atlasScene);
+    visual.step = 0;
+  }
+  if (!target.matches("[data-chapter], [data-atlas-row]")) return;
+  const paper = $(".atlas-paper");
+  const chapter = target.dataset.chapter;
+  const index = Number(target.dataset.atlasRow);
+  const position = target.getBoundingClientRect().top;
+  if (chapter) {
+    atlas.chapter = chapter;
+    atlas.row = 0;
+  } else {
+    atlas.row = atlas.row === index ? -1 : index;
+  }
+  paper.innerHTML = atlasPage(current());
+  const control = chapter ? $("nav [aria-pressed=true]", paper) : $(`[data-atlas-row="${index}"]`, paper);
+  control.focus({ preventScroll: true });
+  if (!chapter) {
+    $(".atlas-pages").scrollTop =
+      atlas.row === index ? control.parentElement.offsetTop : control.getBoundingClientRect().top - position;
+  }
+  control.scrollIntoView({ block: "nearest" });
 }
 
 function openDocumentation(device) {
@@ -303,15 +438,19 @@ function openDocumentation(device) {
   }
   const project = loaded.project;
   const dialog = $("#documentation");
-  const scenario = state.page === "studio" && selectedScenario();
-  const selected = device || (state.page === "room" && roomData(project).selected);
+  const entry = state.page === "atlas" && project[atlas.chapter][atlas.row];
+  const scenario = state.page === "studio" ? selectedScenario() : atlas.chapter === "scenarios" && entry;
+  const selected =
+    device || (state.page === "room" && roomData(project).selected) || (atlas.chapter === "devices" && entry);
   const contextual = selected
     ? `<section><p class="eyebrow">Выбранное устройство</p><h3>${esc(selected.name)} · ${esc(selected.kind)}</h3>
       <p>Модель · ${esc(selected.model)}</p>${deviceDetails(selected, state.side)}${deviceUsage(project, selected)}</section>`
     : scenario
       ? `<section><p class="eyebrow">Текущий сценарий</p><h3>${esc(scenarioName(scenario))}</h3>
-      ${scenarioDetails(scenario, state.side, visual.step)}</section>`
-      : "";
+      ${scenarioDetails(scenario, state.side, state.page === "studio" ? visual.step : -1)}</section>`
+      : entry && atlas.chapter === "modules"
+        ? `<section><p class="eyebrow">Выбранный модуль</p><h3>${esc(entry.path)}</h3>${moduleDetails(project, entry)}</section>`
+        : "";
   dialog.innerHTML = `<div class="dialog-head"><div><p class="eyebrow">Описание проекта</p>
     <h2 id="doc-title">${esc(project.name)}</h2></div>
     <form method="dialog"><button class="button button-outline small">Закрыть</button></form></div>
@@ -342,13 +481,7 @@ function openDocumentation(device) {
       ${project.modules
         .map(
           (module) => `<details><summary>${esc(module.path)}</summary>
-        ${sourceLink(state.side, module.path, 1)}<p>${esc(module.doc)}</p>
-        <p>${module.imports.map((item) => esc(item.name)).join(", ")}</p>
-        ${project.blocks
-          .filter((block) => block.path === module.path)
-          .map((block) => logicCard(block, state.side))
-          .join("")}
-        </details>`,
+        ${moduleDetails(project, module)}</details>`,
         )
         .join("")}
     </article><footer>${reportButton(loaded)}</footer>`;
@@ -375,6 +508,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("click", (event) => {
   const target = event.target.closest("button, a");
   if (!target) return;
+  if (state.page === "atlas") navigateAtlas(target);
   if (target.id === "docs") openDocumentation();
   if (target.hasAttribute("data-group")) {
     const { groups } = roomData(current().project);

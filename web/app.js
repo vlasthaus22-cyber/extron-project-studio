@@ -23,6 +23,7 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
 const nav = {
   room: ["Макетная", "grid"],
   studio: ["Режиссёрская", "bolt"],
+  atlas: ["Атлас", "book"],
   overview: ["Проекты", "folder"],
   map: ["Карта проекта", "module"],
   review: ["Диагностика", "code"],
@@ -365,7 +366,9 @@ function previewMarkup() {
 function render() {
   stopPlayback();
   chrome();
-  $("#view").innerHTML = { room: roomView, studio: studioView, overview, map: mapView, review: reviewView, compare: compareView, change: changeView }[state.page]();
+  const views = { room: roomView, studio: studioView, atlas: atlasView, overview, map: mapView,
+    review: reviewView, compare: compareView, change: changeView };
+  $("#view").innerHTML = views[state.page]();
   paintView();
 }
 
@@ -725,4 +728,4 @@ document.addEventListener("change", (event) => {
 });
 
 render();
-if (["room", "studio", "review"].includes(state.page)) void busy(() => loadDemo(false));
+if (["room", "studio", "atlas", "review"].includes(state.page)) void busy(() => loadDemo(false));
