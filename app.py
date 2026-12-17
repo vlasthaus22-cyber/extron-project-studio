@@ -24,6 +24,9 @@ ROOT = Path(__file__).resolve().parent
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/drawing.js": ("drawing.js", "text/javascript; charset=utf-8"),
+    "/views.js": ("views.js", "text/javascript; charset=utf-8"),
+    "/views.css": ("views.css", "text/css; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 PROJECTS = OrderedDict()
@@ -73,6 +76,15 @@ def report(project):
         details = "; ".join(f"{field['name']}: {field['value']}" for field in device["fields"])
         lines.append(f"- **{device['name']}** — {device['kind']}, модель: {device['model']}. "
                      f"{details}. `{device['path']}:{device['line']}`.")
+    if project.scenarios:
+        lines.extend(["", "## Сценарии", "", "Действия перечислены по коду. Условия и циклы влияют на выполнение.", ""])
+        for scenario in project.scenarios:
+            lines.extend([f"### {scenario['name']}", ""])
+            for index, step in enumerate(scenario["steps"], 1):
+                lines.append(f"{index}. {step['text']} (`{step['path']}:{step['line']}`)")
+            if scenario["limited"]:
+                lines.append("Показаны первые 300 шагов.")
+            lines.append("")
     lines.extend(["", "## Модули и логика", ""])
     for module in project.modules.values():
         lines.extend([f"### {module.path}", ""])
@@ -93,7 +105,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.1"
+    server_version = "ExtronStudio/0.2"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):

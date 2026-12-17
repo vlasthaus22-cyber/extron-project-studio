@@ -256,7 +256,9 @@ def call_details(node, values, names):
         return {"text": ACTIONS[method] + suffix + (f" · {receiver}" if receiver else ""),
                 "line": node.lineno, "method": method, "command": command, "callee": callee, "argument": argument}
     if callee in names or "." in callee and callee.split(".")[0] in names:
-        return {"text": f"Вызывает {callee}", "line": node.lineno, "method": "", "command": "", "callee": callee}
+        return {"text": f"Вызывает {callee}", "line": node.lineno, "method": "", "command": "", "callee": callee,
+                "args": [dotted(arg) for arg in node.args],
+                "kwargs": {kw.arg: dotted(kw.value) for kw in node.keywords if kw.arg}}
     return None
 
 
@@ -272,11 +274,12 @@ def triggers_of(node, module):
             options = value if isinstance(value, list) else [value]
             for option in options:
                 label = EVENTS.get(option, option) if isinstance(option, str) else display(option, events)
-                result.append({"text": f"{source(device)} · {label}", "key": option if isinstance(option, str) else source(events)})
+                result.append({"text": f"{source(device)} · {label}", "key": option if isinstance(option, str) else source(events),
+                               "receiver": dotted(device), "line": decorator.lineno})
         if name in {"Wait", "Timer"} and decorator.args:
             argument = decorator.args[0]
             result.append({"text": f"Таймер {name} · {display(literal(argument, module.values), argument)}",
-                           "key": name})
+                           "key": name, "line": decorator.lineno})
     return result
 
 
@@ -326,6 +329,66 @@ def build_blocks(module, known_names):
     scan("Загрузка модуля", module.tree.body)
 
 
+def scenarios(modules, blocks):
+    """Expand unambiguous calls in source order without executing project code."""
+    definitions = {}
+    for module in modules.values():
+        by_line = {block["line"]: block for block in module.blocks if block["transferable"]}
+        for node in module.tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                key = (module.path, node.name)
+                params = [arg.arg for arg in node.args.posonlyargs + node.args.args]
+                definitions[key] = None if key in definitions else (by_line[node.lineno], params)
+
+    def resolve(path, callee):
+        if (path, callee) in definitions:
+            return definitions[path, callee]
+        name = resolve_alias(callee, modules[path].aliases)
+        package, _, function = name.rpartition(".")
+        if not package or name.startswith("."):
+            return None
+        prefix = package.replace(".", "/")
+        for filename in (prefix + ".py", prefix + "/__init__.py"):
+            if filename in modules:
+                return definitions.get((filename, function))
+        return None
+
+    def expand(block, bindings, stack, steps):
+        path = block["path"]
+        for action in block["actions"]:
+            if len(steps) >= 300:
+                return
+            receiver = action["callee"].rpartition(".")[0]
+            target = bindings.get(receiver, (path, receiver))
+            if not action["method"]:
+                found = resolve(path, action["callee"])
+                if found and found[0]["id"] not in stack and len(stack) < 10:
+                    child, params = found
+                    arguments = dict(zip(params, action["args"]))
+                    arguments.update(action["kwargs"])
+                    bound = {key: bindings.get(value, (path, value)) for key, value in arguments.items()}
+                    before = len(steps)
+                    expand(child, bound, stack | {child["id"]}, steps)
+                    if len(steps) > before:
+                        continue
+            steps.append({**action, "path": path, "receiverPath": target[0], "receiver": target[1]})
+
+    handlers = [block for block in blocks if block["triggers"]]
+    candidates = handlers or [block for block in blocks if any(a["method"] for a in block["actions"])]
+    result = []
+    for block in candidates:
+        steps = []
+        if block["triggers"]:
+            receivers = {trigger.get("receiver", "") for trigger in block["triggers"]}
+            steps.append({"text": " или ".join(trigger["text"] for trigger in block["triggers"]),
+                          "path": block["path"], "line": block["triggers"][0]["line"], "method": "event",
+                          "receiverPath": block["path"], "receiver": receivers.pop() if len(receivers) == 1 else ""})
+        expand(block, {}, {block["id"]}, steps)
+        result.append({"id": block["id"], "name": block["name"], "path": block["path"],
+                       "steps": steps, "limited": len(steps) >= 300})
+    return result
+
+
 class Analysis:
     def __init__(self, name, files, archived=False):
         self.name = name
@@ -349,6 +412,7 @@ class Analysis:
             known_names = set(module.aliases) | {node.name for node in ast.walk(module.tree) if isinstance(node, DEFINITIONS)} | {"self"}
             build_blocks(module, known_names)
         self.blocks = [block for module in self.modules.values() for block in module.blocks]
+        self.scenarios = scenarios(self.modules, self.blocks)
 
     def view(self):
         modules = [{
@@ -363,7 +427,7 @@ class Analysis:
             "eventCount": sum(bool(block["triggers"]) for block in self.blocks),
             "entryPoints": [path for path in self.modules if PurePosixPath(path).name == "main.py"],
             "otherFiles": [path for path in self.files if not path.lower().endswith(".py")],
-            "summary": self.summary(),
+            "summary": self.summary(), "scenarios": self.scenarios,
         }
 
     def summary(self):

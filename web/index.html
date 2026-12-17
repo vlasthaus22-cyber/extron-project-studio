@@ -5,34 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Схема · Extron Project Studio</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/views.css">
+  <script src="/drawing.js" defer></script>
+  <script src="/views.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Перейти к содержимому</a>
-  <aside class="rail" aria-label="Навигация по студии">
-    <a class="brand" href="#overview" aria-label="Схема — обзор">
-      <span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-      <span><strong>Схема</strong><small>Extron Project Studio</small></span>
-    </a>
-    <div class="rail-body">
-      <p class="rail-heading">Рабочая область</p>
-      <nav id="nav" class="navigation"></nav>
-      <p class="rail-heading projects-heading">Проекты</p>
-      <div id="projects" class="project-switch"></div>
+  <header class="masthead">
+    <a class="wordmark" href="#room" aria-label="Схема — макетная"><i aria-hidden="true"></i>Схема</a>
+    <nav id="nav" class="navigation" aria-label="Разделы"></nav>
+    <div class="tools">
+      <button id="docs" type="button" data-action="docs">Описание проекта</button>
+      <a href="#overview" id="open-project">Открыть проект</a>
     </div>
-    <div class="rail-bottom"><span class="offline-dot"></span><span>Локальный режим</span><span class="version">0.1.0</span></div>
-  </aside>
-  <div class="workspace">
-    <header class="toolbar">
-      <div class="breadcrumbs">Студия <span>/</span> <strong id="crumb">Обзор</strong></div>
-      <button id="demo" class="button button-outline small" type="button"></button>
-    </header>
-    <main id="content" class="content" tabindex="-1">
-      <p class="notice" id="status" role="status" hidden></p>
-      <section id="view" aria-label="Рабочая область"></section>
-    </main>
-  </div>
+  </header>
+  <main id="content" class="content" tabindex="-1">
+    <p class="notice" id="status" role="status" hidden></p>
+    <section id="view" aria-label="Рабочая область"></section>
+  </main>
+  <dialog id="documentation" aria-labelledby="doc-title"></dialog>
   <input id="folder" type="file" webkitdirectory multiple hidden>
   <input id="archive" type="file" accept=".zip,.gs,application/zip" hidden>
   <dialog id="source-dialog" aria-labelledby="source-title">

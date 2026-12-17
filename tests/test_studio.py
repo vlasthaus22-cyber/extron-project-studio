@@ -19,6 +19,23 @@ def example(side):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_scenario_follows_device_through_imported_function(self):
+        project = example("primary")
+        scenario = next(item for item in project.view()["scenarios"] if item["name"] == "start_meeting")
+        self.assertEqual([(step["path"], step["line"], step["receiver"]) for step in scenario["steps"]], [
+            ("main.py", 17, "start_button"), ("room_modes.py", 5, "screen"),
+            ("room_modes.py", 6, "screen"), ("main.py", 20, "panel"),
+        ])
+        self.assertEqual(scenario["steps"][1]["receiverPath"], "main.py")
+
+    def test_scenario_stops_at_recursive_or_ambiguous_calls(self):
+        project = Analysis("test", {"main.py": b"@event(key, 'Pressed')\ndef start():\n"
+            b"    repeat()\n    other()\n\ndef repeat():\n    repeat()\n"
+            b"\ndef other():\n    a.Connect()\n\ndef other():\n    b.Connect()"})
+        steps = project.scenarios[0]["steps"]
+        self.assertEqual([step.get("callee") for step in steps], [None, "repeat", "other"])
+        self.assertEqual(Analysis("empty", {"main.py": b"pass"}).scenarios, [])
+
     def test_analysis_and_comparison(self):
         primary = example("primary")
         secondary = example("secondary")

@@ -21,7 +21,9 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[char]);
 const nav = {
-  overview: ["Обзор", "grid"],
+  room: ["Макетная", "grid"],
+  studio: ["Режиссёрская", "bolt"],
+  overview: ["Проекты", "folder"],
   map: ["Карта проекта", "module"],
   compare: ["Сравнение", "diff"],
   change: ["Правки", "edit"],
@@ -32,7 +34,7 @@ const freshPlan = () => ({
 });
 const initialPage = location.hash.slice(1);
 const state = {
-  page: nav[initialPage] ? initialPage : "overview",
+  page: Object.hasOwn(nav, initialPage) ? initialPage : "room",
   side: "primary", primary: null, secondary: null, tab: "flow", filter: "",
   plan: freshPlan(), options: { drivers: [], commandNames: [], commandTargets: [] },
   comparison: null, compareTab: "differences", preview: null, pickerSide: "primary", busy: false,
@@ -89,7 +91,8 @@ function download(blob, name) {
 }
 
 function changePage(page) {
-  if (!nav[page]) return;
+  if (!Object.hasOwn(nav, page)) return;
+  if (state.page !== page) window.scrollTo(0, 0);
   state.page = page;
   location.hash = page;
   notify();
@@ -99,18 +102,12 @@ function changePage(page) {
 }
 
 function chrome() {
-  $("#crumb").textContent = nav[state.page][0];
-  const demo = $("#demo");
-  demo.innerHTML = `${icon("bolt")} Демо-проекты`;
-  demo.disabled = state.busy;
-  $("#nav").innerHTML = Object.entries(nav).map(([id, [title, image]]) =>
-    `<a class="nav-item" href="#${id}" data-page="${id}"${state.page === id ? ' aria-current="page"' : ""}>${icon(image)}${title}</a>`).join("");
-  $("#projects").innerHTML = ["primary", "secondary"].map((side) => {
-    const project = state[side]?.project;
-    return `<button type="button" class="project-chip" data-action="pick-project" data-side="${side}" aria-pressed="${!!project && state.side === side}" title="${esc(project?.name || slotLabel(side))}">
-      ${icon(project ? "folder" : "plus")}<span class="project-label">${esc(project?.name || slotLabel(side))}</span>
-    </button>`;
-  }).join("");
+  document.body.dataset.page = state.page;
+  $("#docs").disabled = !current();
+  $("#open-project").textContent = current() && !current().demo ? "Проекты" : "Открыть проект";
+  $("#open-project").setAttribute("aria-current", state.page === "overview" ? "page" : "false");
+  $("#nav").innerHTML = Object.entries(nav).filter(([id]) => id !== "overview").map(([id, [label]]) =>
+    `<a href="#${id}" data-page="${id}"${state.page === id ? ' aria-current="page"' : ""}>${label}</a>`).join("");
 }
 
 function title(label, heading, subtitle = "", actions = "") {
@@ -130,12 +127,13 @@ function uploadCard(side) {
   const first = side === "primary";
   return `<article class="panel upload${!first && !project ? " empty-secondary" : ""}" id="upload-${side}">
     <div class="upload-heading"><span class="tile-icon">${icon(first ? "folder" : "diff")}</span>
-      ${project ? `<span class="pill">${project.fileCount} файл(ов)</span>` : ""}</div>
+      ${project ? `<span class="pill">Файлов · ${project.fileCount}</span>` : ""}</div>
     <h3>${slotLabel(side)}</h3>
     <p class="muted wrap">${esc(project?.name || (first ? "Откройте исходники проекта Extron Global Scripter." : "Добавьте второй проект, чтобы сравнить функции и выбрать, что перенести."))}</p>
     <div class="button-group">
-      ${button(project ? "Другая папка" : "Выбрать папку", "pick-folder", { style: first && !project ? "button-primary" : "button-outline", icon: "folder", small: true, attrs: `data-side="${side}"` })}
+      ${button("Выбрать папку", "pick-folder", { style: first ? "button-primary" : "button-outline", icon: "folder", small: true, attrs: `data-side="${side}"` })}
       ${button("Открыть архив", "pick-archive", { icon: "archive", small: true, attrs: `data-side="${side}"` })}
+      ${project ? button("На макет", "pick-project", { small: true, attrs: `data-side="${side}"` }) : ""}
       ${project ? button("Убрать", "remove-project", { style: "button-text", small: true, attrs: `data-side="${side}"` }) : ""}
     </div>
   </article>`;
@@ -144,26 +142,16 @@ function uploadCard(side) {
 function overview() {
   const active = current();
   const project = active?.project;
-  const cards = [["map", "Карта и подключения", "module"], ["compare", "Различия проектов", "diff"], ["change", "Мастер правок", "edit"]];
-  return `<div class="hero">
-    <div class="hero-copy"><p class="eyebrow">Extron Global Scripter</p><h1>Проект под<br>контролем</h1>
-      <p>Посмотрите, как устроена система. Сравните проекты и подготовьте изменения для нового оборудования.</p>
-      ${button(project ? "Открыть карту" : "Открыть проект", project ? "open-map" : "focus-upload", { style: "button-outline", icon: "arrow", small: true })}
-    </div>
-    <div class="blueprint" aria-hidden="true"><span class="line-a"></span><span class="line-b"></span>
-      <span class="node">${icon("device")}</span><span class="node">${icon("grid")}</span>
-      <span class="node">${icon("module")}</span><span class="node">${icon("bolt")}</span></div>
-  </div>
-  <div class="section-title"><div><h2>Рабочие проекты</h2><p>Папка исходников, ZIP или читаемый архив .gs</p></div></div>
+  return title("Extron Global Scripter", "Рабочие проекты",
+    "Откройте папку исходников, ZIP или читаемый архив .gs. Нажмите «На макет», чтобы выбрать активный проект.",
+    button("Демо-проекты", "demo", { icon: "bolt" })) + `
   <div class="grid">${uploadCard("primary")}${uploadCard("secondary")}</div>
   ${project ? `<div class="section-title"><div><h2>Сводка проекта</h2><p class="wrap">${esc(project.name)}</p></div>${reportButton(active)}</div>
     <div class="stats">${[[project.modules.length, "Модули"], [project.devices.length, "Устройства и элементы"], [project.eventCount, "Обработчики"], [project.blocks.length, "Блоки логики"]].map(([value, label]) =>
       `<div class="panel stat"><strong>${value}</strong><span>${label}</span></div>`).join("")}</div>
     <div class="panel"><h3>Как устроен проект</h3><p class="prose">${esc(project.summary)}</p>
       <p class="entryline">Точка входа · ${esc(project.entryPoints.join(", ") || "main.py не найден")}</p></div>` : ""}
-  <div class="section-title"><div><h2>Инструменты</h2></div></div>
-  <div class="quick-grid">${cards.map(([page, label, image]) =>
-    `<a href="#${page}" data-page="${page}" class="panel quick-link"><span class="tile-icon">${icon(image)}</span>${label}${icon("arrow")}</a>`).join("")}</div>`;
+  `;
 }
 
 function deviceCard(device, side) {
@@ -368,11 +356,14 @@ function previewMarkup() {
 }
 
 function render() {
+  stopPlayback();
   chrome();
-  $("#view").innerHTML = { overview, map: mapView, compare: compareView, change: changeView }[state.page]();
+  $("#view").innerHTML = { room: roomView, studio: studioView, overview, map: mapView, compare: compareView, change: changeView }[state.page]();
+  paintView();
 }
 
 function resetDerived() {
+  resetVisuals();
   state.tab = "flow";
   state.filter = "";
   state.plan = freshPlan();
@@ -426,11 +417,15 @@ async function upload(input, folder) {
     }
     const loaded = await api("upload", null, { body, headers: { "X-Project-Name": encodeURIComponent(name) } });
     if (state[side]) release([state[side].id]);
+    const other = side === "primary" ? "secondary" : "primary";
+    if (state[other]?.demo && !state[other].explicit) {
+      release([state[other].id]);
+      state[other] = null;
+    }
     state[side] = loaded;
     state.side = side;
     resetDerived();
-    changePage("overview");
-    notify(`Проект «${loaded.project.name}» открыт.`);
+    changePage("room");
   });
 }
 
@@ -517,30 +512,36 @@ function focusUpload(side = "primary") {
 }
 
 function chooseDevice(id) {
+  if (state.plan.device && state.plan.device !== id) {
+    Object.assign(state.plan, { model: "", method: "", fields: {} });
+  }
   Object.assign(state.plan, { device: id, driver: "", compatible: false, changeConnection: false });
   state.options.drivers = [];
   clearPreview();
   void loadOptions();
 }
 
-$("#demo").addEventListener("click", () => void busy(async () => {
+async function loadDemo(explicit) {
   notify("Открываем демонстрационные проекты…");
   const demo = await api("demo");
   release([state.primary?.id, state.secondary?.id].filter(Boolean));
-  state.primary = demo.primary;
-  state.secondary = demo.secondary;
+  state.primary = { ...demo.primary, demo: true, explicit };
+  state.secondary = { ...demo.secondary, demo: true, explicit };
   state.side = "primary";
   resetDerived();
-  changePage("overview");
-  notify("Два демонстрационных проекта открыты.");
-}));
+  if (explicit) changePage("room");
+  else {
+    notify();
+    render();
+  }
+}
 
 $("#folder").addEventListener("change", (event) => void upload(event.target, true));
 $("#archive").addEventListener("change", (event) => void upload(event.target, false));
 
 window.addEventListener("hashchange", () => {
   const page = location.hash.slice(1);
-  if (nav[page] && page !== state.page) changePage(page);
+  if (!page || page !== state.page) changePage(page || "room");
 });
 
 document.addEventListener("click", (event) => {
@@ -548,20 +549,21 @@ document.addEventListener("click", (event) => {
   if (!button) return;
   const { action, side, id } = button.dataset;
   switch (action) {
+    case "demo":
+      void busy(() => loadDemo(true));
+      break;
     case "pick-project":
       if (state[side]) {
         state.side = side;
         state.filter = "";
-        changePage("map");
+        resetVisuals();
+        changePage("room");
       } else {
         focusUpload(side);
       }
       break;
     case "focus-upload":
       focusUpload();
-      break;
-    case "open-map":
-      changePage("map");
       break;
     case "open-change":
       changePage("change");
@@ -573,6 +575,7 @@ document.addEventListener("click", (event) => {
       $(action === "pick-folder" ? "#folder" : "#archive").click();
       break;
     case "remove-project":
+      if (state.busy) return;
       release([state[side].id]);
       state[side] = null;
       state.side = state.primary ? "primary" : "secondary";
@@ -594,7 +597,7 @@ document.addEventListener("click", (event) => {
       void openSource(button);
       break;
     case "edit-device":
-      chooseDevice(id);
+      if (state.plan.device !== id) chooseDevice(id);
       changePage("change");
       break;
     case "transfer-module":
@@ -696,5 +699,4 @@ document.addEventListener("change", (event) => {
 });
 
 render();
-if (state.page === "compare") void loadComparison();
-if (state.page === "change") void loadOptions();
+if (state.page === "room" || state.page === "studio") void busy(() => loadDemo(false));
