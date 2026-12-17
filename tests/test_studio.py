@@ -5,7 +5,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from studio.analyze import Analysis, compare
-from studio.changes import command_options, make_plan, pack, parse_request, suggestions
+from studio.changes import action_catalog, command_options, hardware, make_plan, pack, parse_request, suggestions
 from studio.project import ProjectError, collect_files, read_archive
 
 
@@ -40,7 +40,8 @@ class AnalysisTests(unittest.TestCase):
         primary = example("primary")
         secondary = example("secondary")
         view = primary.view()
-        self.assertEqual(view["eventCount"], 2)
+        self.assertEqual(view["eventCount"], 3)
+        self.assertEqual(view["periods"][0]["callback"], "poll_power")
         self.assertEqual(view["entryPoints"], ["main.py"])
         self.assertIn("Power", view["summary"])
         calls = next(block for block in primary.blocks if block["name"] == "meeting")["actions"]
@@ -68,6 +69,75 @@ class AnalysisTests(unittest.TestCase):
             collect_files([("../code.py", b"pass")])
         with self.assertRaisesRegex(ProjectError, "одинаковый путь"):
             collect_files([("Main.py", b"pass"), ("main.py", b"pass")])
+
+
+class ReviewTests(unittest.TestCase):
+    def test_timer_change_is_local_and_reduces_spam(self):
+        project = Analysis("test", {"main.py": b"from extronlib.system import Timer as Tick, Wait\r\n"
+            b"DELAY = 0.25\r\ndef poll(timer, count):\r\n    unit.Update('Power')\r\n"
+            b"job = Tick(DELAY, poll)\r\nother = Wait(DELAY, poll)\r\n"})
+        self.assertEqual([issue["kind"] for issue in project.issues], ["spam"])
+        key = project.issues[0]["timer"]
+        files, _ = make_plan(project, None, {"periods": {key: 180}, "preserve": True})
+        self.assertEqual(files["main.py"], project.files["main.py"].replace(b"Tick(DELAY", b"Tick(180"))
+        self.assertEqual(Analysis("updated", files).issues, [])
+        for value in (0, -1, True, float("inf"), "100"):
+            with self.assertRaises(ProjectError):
+                make_plan(project, None, {"periods": {key: value}})
+
+    def test_spam_and_unresolved_intervals(self):
+        project = Analysis("test", {"main.py": b"@Timer(get_period())\ndef poll(t, n):\n"
+            b"    while True:\n        d.Send('x')\n        d.Send('x')\n",
+            "broken.py": b"def invalid("})
+        self.assertFalse(project.periods[0]["editable"])
+        self.assertEqual({issue["line"] for issue in project.issues if issue["kind"] == "spam"}, {3, 5})
+        self.assertTrue(any(issue["kind"] == "error" for issue in project.issues))
+
+    def test_subscription_feedback_and_shadowed_period(self):
+        project = Analysis("test", {"main.py": b"PERIOD = 0.1\ndef status(*args):\n"
+            b"    d.Update('Power')\n    other.Update('Power')\n"
+            b"d.SubscribeStatus('Power', None, status)\n"
+            b"def schedule(PERIOD):\n    Timer(PERIOD, status)\n"})
+        self.assertEqual([item["line"] for item in project.issues if item["kind"] == "spam"], [3])
+        self.assertFalse(project.periods[0]["editable"])
+
+    def test_action_mapping_both_directions(self):
+        for side, source, name, device, command in (
+                ("primary", "secondary", "start_meeting", "screen", "Set('Volume', 12)"),
+                ("secondary", "primary", "audio_off", "projector", "Set('Input', 'HDMI 1')")):
+            target, donor = example(side), example(source)
+            handler = next(item for item in target.blocks if item["name"] == name)
+            action = next(item for item in action_catalog(donor) if item["command"] == command)
+            plan = {"actions": {"handler": handler["id"], "selected": [{"id": action["id"], "device": device}]}}
+            files, _ = make_plan(target, donor, plan)
+            self.assertIn(f"{device}.{command}", files["main.py"].decode())
+            self.assertEqual(hardware(target), hardware(Analysis("result", files)))
+            self.assertEqual(set(files), set(target.files))
+            plan["actions"]["replace"] = True
+            with self.assertRaisesRegex(ProjectError, "условия"):
+                make_plan(target, donor, plan)
+
+    def test_preservation_guard_and_logic_diff(self):
+        target = example("primary")
+        screen = next(device for device in target.devices if device.info["name"] == "screen")
+        with self.assertRaisesRegex(ProjectError, "оборудования"):
+            make_plan(target, None, {"preserve": True, "device": {"id": screen.info["id"], "fields": {"Порт": "91"}}})
+        source = target.files.copy()
+        source["room_modes.py"] = source["room_modes.py"].replace(b"HDMI 1", b"HDMI 2")
+        diff = compare(target, Analysis("changed", source))
+        self.assertTrue(any(item["kind"] == "Логика" and "HDMI 2" in item["title"] for item in diff["second"]))
+
+    def test_replace_one_command_inside_condition(self):
+        source = b"screen = EthernetClass('192.0.2.3', 23)\n@event(key, 'Pressed')\ndef start(b, s):\n" \
+                 b"    if ready:\n        screen.Set('Power', 'Off')  # old\n    screen.Update('Power')\n"
+        target = Analysis("existing", {"main.py": source})
+        donor = example("primary")
+        command = next(item for item in action_catalog(donor) if item["command"] == "Set('Power', 'On')")
+        handler = next(item for item in target.blocks if item["name"] == "start")
+        action = {"handler": handler["id"], "statement": handler["actions"][0]["statement"],
+                  "selected": [{"id": command["id"], "device": "screen"}]}
+        files, _ = make_plan(target, donor, {"actions": action})
+        self.assertEqual(files["main.py"], source.replace(b"'Off'", b"'On'"))
 
 
 class PlanTests(unittest.TestCase):

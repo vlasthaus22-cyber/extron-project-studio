@@ -10,3 +10,6 @@ class EthernetClass(EthernetClientInterface):
 
     def Set(self, command, value, qualifier=None):
         """Демонстрационный метод драйвера."""
+
+    def Update(self, command, qualifier=None):
+        """Демонстрационный запрос статуса."""

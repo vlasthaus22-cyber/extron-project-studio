@@ -25,16 +25,19 @@ const nav = {
   studio: ["Режиссёрская", "bolt"],
   overview: ["Проекты", "folder"],
   map: ["Карта проекта", "module"],
+  review: ["Диагностика", "code"],
   compare: ["Сравнение", "diff"],
   change: ["Правки", "edit"],
 };
 const freshPlan = () => ({
+  actions: [], periods: {}, handler: "", statement: "", replace: false, requirementsReady: false,
   text: "", method: "", device: "", model: "", driver: "", compatible: false, changeConnection: false,
   fields: {}, comments: false, selections: [], commandId: "", commandValue: "", commandConfirmed: false,
 });
 const initialPage = location.hash.slice(1);
 const state = {
   page: Object.hasOwn(nav, initialPage) ? initialPage : "room",
+  target: "primary", drafts: {}, directionSet: false, issueFilter: "",
   side: "primary", primary: null, secondary: null, tab: "flow", filter: "",
   plan: freshPlan(), options: { drivers: [], commandNames: [], commandTargets: [] },
   comparison: null, compareTab: "differences", preview: null, pickerSide: "primary", busy: false,
@@ -233,15 +236,16 @@ function compareView() {
     button("Открыть рабочие проекты", "focus-upload", { style: "button-primary", icon: "folder" }));
   if (!state.comparison) return heading + empty("Готовим сравнение", "Сопоставляем обнаруженные возможности.");
   const match = state.comparison;
+  const priority = (item) => item.kind === "Логика" ? 0 : item.kind === "Интервал" ? 1 : 2;
   const renderItem = (item, side) => `<div class="record"><span class="pill">${esc(item.kind)}</span> <strong class="wrap">${esc(item.title)}</strong>
     ${item.locations.slice(0, 3).map((loc) => sourceLink(side, loc.path, loc.line)).join("")}
-    ${side === "secondary" && item.kind === "Модуль" && !item.locations[0].path.endsWith("main.py") ?
+    ${state.directionSet && side === otherSide(state.target) && item.kind === "Модуль" && !item.locations[0].path.endsWith("main.py") ?
       button("Выбрать модуль для переноса", "transfer-module", { style: "button-text", small: true, attrs: `data-id="${esc(item.locations[0].path)}"` }) : ""}</div>`;
   const columns = [["first", "primary", "Только в основном"], ["second", "secondary", "Только во втором"]];
-  return heading + `<div class="tabs">
+  return heading + directionControl() + `<div class="tabs">
     ${button(`Различия · ${match.first.length + match.second.length}`, "compare-tab", { small: true, attrs: `data-id="differences" aria-pressed="${state.compareTab === "differences"}"` })}
     ${button(`Совпадения · ${match.common.length}`, "compare-tab", { small: true, attrs: `data-id="common" aria-pressed="${state.compareTab === "common"}"` })}
-    ${button("Перейти к правкам", "open-change", { small: true, icon: "arrow" })}</div>
+    ${state.directionSet ? button("Перенести логику", "open-change", { small: true, icon: "arrow", style: "button-primary" }) : ""}</div>
     ${(state.primary.project.warnings.length || state.secondary.project.warnings.length) ?
       `<p class="notice">Сравнение частичное. В одном из проектов есть пропущенные исходники.</p>` : ""}
     ${state.compareTab === "common" ?
@@ -251,32 +255,31 @@ function compareView() {
           <p>Второй${sourceLink("secondary", second.locations[0].path, second.locations[0].line)}</p></div>`).join("") || '<p class="prose">Совпадений не найдено.</p>'}</div></div>` :
       `<div class="grid compare-grid">${columns.map(([key, side, label]) => `<section class="panel"><div class="compare-title"><h2>${label}</h2><span class="pill">${match[key].length}</span></div>
         <p class="prose wrap">${esc(state[side].project.name)}</p>
-        <div class="list fields">${match[key].map((item) => renderItem(item, side)).join("") || '<p class="prose">Уникальных возможностей не обнаружено.</p>'}</div>
+        <div class="list fields">${[...match[key]].sort((a,b) => priority(a) - priority(b)).map((item) => renderItem(item, side)).join("") || '<p class="prose">Уникальных возможностей не обнаружено.</p>'}</div>
       </section>`).join("")}</div>`}`;
 }
 
 function changeView() {
-  const titleHtml = title("Мастер проекта", "Правки", "Выберите изменения для основного проекта. Перед выгрузкой проверьте, какие строки будут изменены.");
-  if (!state.primary) return titleHtml + empty("Откройте основной проект", "Студии нужны исходники, чтобы подготовить правки.",
+  const titleHtml = title("Мастер проекта", "Правки", targetProject() ? `Изменяемый проект · ${targetProject().project.name}` : "Откройте проект для редактирования.");
+  if (!targetProject()) return titleHtml + empty("Откройте основной проект", "Студии нужны исходники, чтобы подготовить правки.",
     button("Рабочие проекты", "focus-upload", { style: "button-primary", icon: "folder" }));
   const plan = state.plan;
-  const device = state.primary.project.devices.find((item) => item.id === plan.device);
-  const transferable = state.secondary?.project.blocks.filter((item) => item.transferable) || [];
-  const modules = state.secondary?.project.modules.filter((item) => !/(^|\/)main\.py$/.test(item.path)) || [];
-  const targets = state.primary.project.modules.map((item) => [item.path, item.path]);
-  const driverChoices = state.options.drivers.map((item) => [item.id, `${item.model} · ${item.driver} (${item.side === "primary" ? "основной" : "второй"})`]);
+  const device = targetProject().project.devices.find((item) => item.id === plan.device);
+  const transferable = donorProject()?.project.blocks.filter((item) => item.transferable) || [];
+  const modules = donorProject()?.project.modules.filter((item) => !/(^|\/)main\.py$/.test(item.path)) || [];
+  const targets = targetProject().project.modules.map((item) => [item.path, item.path]);
+  const driverChoices = state.options.drivers.map((item) => [item.id, `${item.model} · ${item.driver} (${item.side === "primary" ? "целевой" : "образец"})`]);
   const mapping = state.options.commandTargets.find((item) => item.id === plan.commandId);
   return titleHtml + `<div class="plan">
+    ${directionControl()}
+    ${requirementsView(plan)}
+    ${periodEditor(targetProject().project, plan)}
+    ${actionEditor(targetProject().project, plan)}
     <section class="panel">
       <h2>Оборудование и подключение</h2>
-      <p class="prose">Опишите задачу своими словами или заполните поля ниже.</p>
       <div class="fields">
-        <label class="field">Описание задачи
-          <textarea id="plan-text" maxlength="4000" placeholder="Например, заменили экран на модель Demo Display 200 с управлением через TCP. Сохрани подключение.">${esc(plan.text)}</textarea>
-        </label>
-        <div class="button-group">${button("Разобрать описание", "parse", { icon: "code", small: true })}</div>
         <label class="field">Устройство
-          <select id="device">${optionsFor(state.primary.project.devices
+          <select id="device">${optionsFor(targetProject().project.devices
             .filter((item) => !["Button", "Knob", "Slider", "Level", "Label"].includes(item.family))
             .map((item) => [item.id, `${item.name} · ${item.kind} · ${item.path}:${item.line}`]), plan.device, "Выберите устройство")}</select>
         </label>
@@ -284,7 +287,7 @@ function changeView() {
       ${device ? `<div class="record inner-record"><h3>Текущее подключение</h3>
         <dl><dt>Тип</dt><dd>${esc(device.kind)}</dd><dt>Модель</dt><dd>${esc(device.model)}</dd>
           ${device.fields.map((field) => `<dt>${esc(field.name)}</dt><dd>${esc(field.value)}</dd>`).join("")}</dl>
-        ${sourceLink("primary", device.path, device.line)}</div>
+        ${sourceLink(state.target, device.path, device.line)}</div>
         <div class="fields two">
           <label class="field">Новая модель<input id="plan-model" type="text" maxlength="160" value="${esc(plan.model)}" placeholder="Введите обозначение модели"></label>
           <label class="field">Способ управления из задания<input id="plan-method" type="text" maxlength="100" value="${esc(plan.method)}" placeholder="Например, TCP или RS-232"></label>
@@ -302,14 +305,14 @@ function changeView() {
         </div>` : plan.model || plan.method ? `<p class="notice">Распознано${plan.model ? ` · модель ${esc(plan.model)}` : ""}${plan.method ? ` · управление ${esc(plan.method)}` : ""}. Выберите устройство, чтобы проверить подключение.</p>` : ""}
     </section>
     <section class="panel"><h2>Функционал</h2>
-      <p class="prose">Выберите модуль или функцию из второго проекта, либо замените команду в основном.</p>
-      ${state.secondary ? `<details${plan.selections.length ? " open" : ""}><summary>Перенос из второго проекта · ${plan.selections.length} выбрано</summary>
+      <p class="prose">Выберите модуль или функцию из проекта-образца, либо замените команду в целевом проекте.</p>
+      ${donorProject() ? `<details${plan.selections.length ? " open" : ""}><summary>Перенос из проекта-образца · ${plan.selections.length} выбрано</summary>
         <div class="fields">
           ${modules.map((module) => `<label class="choice"><input type="checkbox" data-module="${esc(module.path)}"${plan.selections.some((item) => item.type === "module" && item.id === module.path) ? " checked" : ""}>Модуль · ${esc(module.path)}</label>`).join("")}
           ${transferable.map((block) => {
             const item = plan.selections.find((selection) => selection.type === "function" && selection.id === block.id);
-            const handlers = state.primary.project.blocks.filter((entry) => entry.path === item?.target && entry.kind === "обработчик" && entry.transferable);
-            const argumentsForCall = state.primary.project.devices.filter((entry) => entry.path === item?.target && entry.moduleLevel);
+            const handlers = targetProject().project.blocks.filter((entry) => entry.path === item?.target && entry.kind === "обработчик" && entry.transferable);
+            const argumentsForCall = targetProject().project.devices.filter((entry) => entry.path === item?.target && entry.moduleLevel);
             return `<div><label class="choice"><input type="checkbox" data-function="${esc(block.id)}"${item ? " checked" : ""}>Функция · ${esc(block.name)} (${esc(block.path)}:${block.line})</label>
               ${item ? `<div class="fields">
                 <label class="field">Модуль назначения<select data-target="${esc(block.id)}">${optionsFor(targets, item.target, "Выберите модуль")}</select></label>
@@ -321,9 +324,9 @@ function changeView() {
           }).join("")}
           <p class="prose">Перенос проверяет зависимости. Импорт и вызов отдельного модуля подключаются в исходниках проекта.</p>
         </div>
-      </details>` : `<p class="entryline">Добавьте второй проект для переноса функций и модулей.</p>`}
+      </details>` : `<p class="entryline">Добавьте проект-образец для переноса функций и модулей.</p>`}
       <details${plan.commandId ? " open" : ""}><summary>Замена команды</summary><div class="fields">
-        <label class="field">Вызов в основном проекте<select id="command-from">${optionsFor(state.options.commandTargets.map((item) =>
+        <label class="field">Вызов в целевом проекте<select id="command-from">${optionsFor(state.options.commandTargets.map((item) =>
           [item.id, `${item.call} → ${item.command} · ${item.path}:${item.line}`]), plan.commandId, "Выберите вызов")}</select></label>
         <label class="field">Новая команда из проектов<select id="command-to">${optionsFor(state.options.commandNames.map((name) =>
           [name, name]), plan.commandValue, "Выберите команду")}</select></label>
@@ -331,11 +334,11 @@ function changeView() {
       </div></details>
     </section>
     <section class="panel"><h2>Комментарии к коду</h2>
-      <p class="prose">Добавьте пояснения к функциям, классам и обработчикам в исходники основного проекта.</p>
+      <p class="prose">Добавьте пояснения к функциям, классам и обработчикам в исходники целевого проекта.</p>
       <div class="fields"><label class="choice"><input id="plan-comments" type="checkbox"${plan.comments ? " checked" : ""}>Добавить русские комментарии</label></div>
     </section>
     <div class="panel plan-actions">
-      <p class="muted">Результат сохраняется отдельным ZIP.</p>
+      <p class="muted">Копия «${esc(targetProject().project.name)}» · ZIP</p>
       <div class="button-group">${button("Показать изменения", "preview", { style: "button-primary", icon: "diff" })}
       ${button("Скачать копию", "export", { icon: "download", attrs: state.preview ? "" : "disabled" })}</div>
     </div>
@@ -346,7 +349,11 @@ function changeView() {
 function previewMarkup() {
   if (!state.preview) return "";
   return `<section id="preview" class="panel"><h2>Предварительный просмотр</h2>
-    <p class="prose">Файлов в списке правок: ${state.preview.files.length}.</p>
+    <p class="prose">Копия «${esc(state.preview.target)}» · Изменено файлов · ${state.preview.files.length}</p>
+    ${state.preview.preserved ? '<p class="notice">Объявления устройств, модели и параметры подключения сверены и сохранены.</p>' : ""}
+    <details class="after-review"><summary>Замечания после правок · ${state.preview.before} → ${state.preview.issues.length}</summary>
+      ${state.preview.issues.map(issue=>`<p class="prose">${esc(issue.path)}:${issue.line} · ${esc(issue.title)} · ${esc(issue.detail)}</p>`).join("")}
+    </details>
     <div class="list fields">${state.preview.files.map((file, index) => `<details class="record"${index === 0 ? " open" : ""}>
       <summary>${esc(file.path)} <span class="pill">${esc(file.mode)}</span></summary>
       <pre class="patch" tabindex="0">${file.diff.split("\n").map((line) => `<span class="${line.startsWith("+") ? "plus" :
@@ -358,12 +365,16 @@ function previewMarkup() {
 function render() {
   stopPlayback();
   chrome();
-  $("#view").innerHTML = { room: roomView, studio: studioView, overview, map: mapView, compare: compareView, change: changeView }[state.page]();
+  $("#view").innerHTML = { room: roomView, studio: studioView, overview, map: mapView, review: reviewView, compare: compareView, change: changeView }[state.page]();
   paintView();
 }
 
 function resetDerived() {
   resetVisuals();
+  state.target = state.primary ? "primary" : "secondary";
+  state.directionSet = false;
+  state.drafts = {};
+  state.issueFilter = "";
   state.tab = "flow";
   state.filter = "";
   state.plan = freshPlan();
@@ -444,14 +455,21 @@ async function loadComparison() {
 }
 
 async function loadOptions() {
-  if (!state.primary) return;
-  const request = { ...projects(), device: state.plan.device };
+  if (!targetProject()) return;
+  const request = { ...editProjects(), device: state.plan.device };
   try {
     const result = await api("options", request);
-    const latest = projects();
+    const latest = editProjects();
     if (request.primary !== latest.primary || request.secondary !== latest.secondary || request.device !== state.plan.device) return;
     state.options = result;
-    if (state.page === "change") render();
+    if (state.page === "change") {
+      const active = document.activeElement;
+      const period = active.closest("[data-timer]")?.dataset.timer;
+      const field = active.id;
+      render();
+      if (period) scrollToPeriod(period);
+      else if (field) document.getElementById(field)?.focus({ preventScroll: true });
+    }
   } catch (error) {
     if (state.page === "change") notify(error.message, true);
   }
@@ -471,6 +489,7 @@ function buildPlan() {
     }
     result.commands = [{ id: plan.commandId, value: plan.commandValue }];
   }
+  buildLogic(plan, result);
   return result;
 }
 
@@ -495,8 +514,9 @@ async function openSource(button) {
     const response = await fetch(fileUrl("source", { id: loaded.id, path }));
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
+    const spam = new Set(loaded.project.issues.filter(item => item.kind === "spam" && item.path === path).map(item => item.line));
     preview.innerHTML = data.code.split(/\r\n|\n|\r/).map((line, index) =>
-      `<span${index + 1 === selectedLine ? ' class="current"' : ""}><span class="lineno" aria-hidden="true">${index + 1}</span>${esc(line) || " "}</span>`).join("");
+      `<span class="${index + 1 === selectedLine ? "current" : ""} ${spam.has(index + 1) ? "spam-line" : ""}"><span class="lineno" aria-hidden="true">${index + 1}</span>${esc(line) || " "}</span>`).join("");
     $(".current", preview)?.scrollIntoView({ block: "center" });
     preview.focus({ preventScroll: true });
   } catch (error) {
@@ -597,6 +617,7 @@ document.addEventListener("click", (event) => {
       void openSource(button);
       break;
     case "edit-device":
+      setTarget(state.side);
       if (state.plan.device !== id) chooseDevice(id);
       changePage("change");
       break;
@@ -608,7 +629,11 @@ document.addEventListener("click", (event) => {
     case "parse":
       void busy(async () => {
         if (!state.plan.text.trim()) throw new Error("Опишите, что нужно изменить.");
-        const result = await api("parse", { text: state.plan.text });
+        const draft = state.plan;
+        const text = draft.text;
+        const result = await api("parse", { text });
+        if (state.plan !== draft || draft.text !== text) return;
+        draft.requirementsReady = true;
         if (result.model) state.plan.model = result.model;
         if (result.method) state.plan.method = result.method;
         Object.assign(state.plan.fields, result.fields);
@@ -616,17 +641,17 @@ document.addEventListener("click", (event) => {
         render();
         notify(result.model || result.method || Object.keys(result.fields).length ?
           "Распознанные параметры заполнены. Проверьте их перед правкой." :
-          "Параметры не распознаны. Укажите модель и способ управления в полях мастера.");
+          "Проверьте предложенный план под описанием задачи.");
       });
       break;
     case "preview":
       void busy(async () => {
         notify();
         const plan = buildPlan();
-        const ids = projects();
+        const ids = editProjects();
         const result = await api("preview", { ...ids, plan });
-        if (JSON.stringify(plan) !== JSON.stringify(buildPlan()) || ids.primary !== state.primary?.id ||
-            ids.secondary !== state.secondary?.id) return;
+        if (JSON.stringify(plan) !== JSON.stringify(buildPlan()) || ids.primary !== targetProject()?.id ||
+            ids.secondary !== donorProject()?.id) return;
         state.preview = result;
         render();
         $("#preview")?.scrollIntoView({ block: "nearest" });
@@ -636,8 +661,9 @@ document.addEventListener("click", (event) => {
       void busy(async () => {
         if (!state.preview) return;
         const plan = buildPlan();
-        const blob = await api("export", { ...projects(), plan }, { binary: true });
-        download(blob, `${state.primary.project.name.replace(/[\\/:*?"<>|]+/g, "-")}-edited.zip`);
+        const name = targetProject().project.name;
+        const blob = await api("export", { ...editProjects(), plan }, { binary: true });
+        download(blob, `${name.replace(/[\\/:*?"<>|]+/g, "-")}-edited.zip`);
         notify("Изменённая копия выгружена.");
       });
       break;
@@ -699,4 +725,4 @@ document.addEventListener("change", (event) => {
 });
 
 render();
-if (state.page === "room" || state.page === "studio") void busy(() => loadDemo(false));
+if (["room", "studio", "review"].includes(state.page)) void busy(() => loadDemo(false));

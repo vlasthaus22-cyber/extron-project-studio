@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .project import decode_source
+from .inspection import inspect_project
 
 
 INTERFACES = {
@@ -53,6 +54,7 @@ ACTIONS = {
     "Start": "Запускает", "Stop": "Останавливает", "Restart": "Перезапускает",
 }
 COMMAND_METHODS = {"Set", "Update", "SubscribeStatus", "ReadStatus", "WriteStatus"}
+MOVABLE_METHODS = {"Set", "Update", "ShowPage", "ShowPopup", "HidePopup", "SetText", "SetLevel", "SetState"}
 EVENTS = {"Pressed": "нажатие", "Released": "отпускание", "Held": "удержание",
           "Tapped": "касание", "Repeated": "повтор", "Connected": "подключение",
           "Disconnected": "отключение", "ReceiveData": "получение данных",
@@ -254,7 +256,8 @@ def call_details(node, values, names):
             suffix = f" «{display(value, first)}»"
         receiver = callee.rpartition(".")[0]
         return {"text": ACTIONS[method] + suffix + (f" · {receiver}" if receiver else ""),
-                "line": node.lineno, "method": method, "command": command, "callee": callee, "argument": argument}
+                "line": node.lineno, "column": node.col_offset, "method": method, "command": command,
+                "callee": callee, "argument": argument, "parameters": source(node)[len(source(node.func)):]}
     if callee in names or "." in callee and callee.split(".")[0] in names:
         return {"text": f"Вызывает {callee}", "line": node.lineno, "method": "", "command": "", "callee": callee,
                 "args": [dotted(arg) for arg in node.args],
@@ -289,6 +292,11 @@ def build_blocks(module, known_names):
         calls = sorted((item for item in scope_nodes(body) if isinstance(item, ast.Call)),
                        key=lambda item: (item.lineno, item.col_offset))
         actions = [detail for call in calls if (detail := call_details(call, values, known_names))]
+        standalone = {(stmt.value.lineno, stmt.value.col_offset) for stmt in scope_nodes(body)
+                      if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)}
+        for action in actions:
+            if action["method"] in MOVABLE_METHODS and (action["line"], action["column"]) in standalone:
+                action["statement"] = f"{action['line']}:{action['column']}"
         triggers = triggers_of(node, module) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
         control = Counter()
         for item in scope_nodes(body):
@@ -413,6 +421,7 @@ class Analysis:
             build_blocks(module, known_names)
         self.blocks = [block for module in self.modules.values() for block in module.blocks]
         self.scenarios = scenarios(self.modules, self.blocks)
+        self.issues, self.periods, self.period_nodes = inspect_project(self)
 
     def view(self):
         modules = [{
@@ -428,6 +437,7 @@ class Analysis:
             "entryPoints": [path for path in self.modules if PurePosixPath(path).name == "main.py"],
             "otherFiles": [path for path in self.files if not path.lower().endswith(".py")],
             "summary": self.summary(), "scenarios": self.scenarios,
+            "issues": self.issues, "periods": self.periods,
         }
 
     def summary(self):
@@ -472,6 +482,17 @@ def capabilities(analysis):
             f"{info['kind']} · {info['model']}" if device.model else info["kind"], "Устройство", info["path"], info["line"])
     for path in analysis.modules:
         add(f"module:{path.casefold()}", path, "Модуль", path, 1)
+    for timer in analysis.periods:
+        interval = timer["expr"] if timer["seconds"] is None else f"{timer['seconds']:g} с"
+        add(f"period:{timer['family']}:{timer['callback']}:{interval}",
+            f"{timer['callback']} · {interval}", "Интервал", timer["path"], timer["line"])
+    for scenario in analysis.scenarios:
+        steps = scenario["steps"]
+        signature = tuple((item["method"], item.get("parameters", item["text"]), item.get("argument"))
+                          for item in steps)
+        summary = " → ".join(item["text"] for item in steps)
+        add(f"scenario:{scenario['name']}:{signature!r}", f"{scenario['name']} · {summary}",
+            "Логика", scenario["path"], steps[0]["line"])
     return result
 
 

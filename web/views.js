@@ -108,7 +108,7 @@ function roomView() {
   const scenario = selected && relatedScenario(project, selected);
   const action = scenario?.steps.find((step) => stepMatches(step, selected));
   const title = selected?.model && selected.model !== "Не задано" ? selected.model : selected?.kind;
-  const editable = loaded === state.primary && selected && !panelControls.has(selected.family);
+  const editable = selected && !panelControls.has(selected.family);
   return `<div class="room visual">
     <div class="stage">
       <canvas class="c" aria-hidden="true"></canvas>
@@ -138,7 +138,7 @@ function roomView() {
       `
           : `<div><h2>Оборудование не распознано</h2><p>Проверьте модули и сообщения о разборе в карте проекта.</p></div>`
       }
-      ${project.warnings.length ? `<a href="#map" data-warnings>Ошибки разбора · ${project.warnings.length}</a>` : ""}
+      ${reviewLink(project)}
       <a class="alt" href="#studio" data-related>${scenario ? "Как работает сценарий" : "Сценарии проекта"} →</a>
     </aside>
   </div>`;
@@ -226,7 +226,7 @@ function studioView() {
     </div>
     <div class="explain"><div>${esc(actionDescription(step))}
       <p>Порядок по коду. Условия и циклы могут изменить ход выполнения.${scenario.limited ? " Показаны первые 300 шагов." : ""}</p></div>
-      ${sourceLink(state.side, step.path, step.line)}</div>
+      ${sourceLink(state.side, step.path, step.line)}${reviewLink(project)}</div>
   </div>`;
 }
 
@@ -318,7 +318,7 @@ function openDocumentation(device) {
     <article class="doc-body">${contextual}
       <h3>О проекте</h3><p>${esc(project.summary)}</p>
       ${project.entryPoints.map((path) => sourceLink(state.side, path, 1)).join("")}
-      ${project.warnings.map((warning) => `<p>${esc(warning.path)} · ${esc(warning.message)}</p>`).join("")}
+      <h3>Диагностика</h3>${issueRows(project.issues, state.side)}
       <h3>Сценарии</h3>
       <p>Действия перечислены по коду. Условия и циклы влияют на выполнение.</p>
       ${
@@ -389,10 +389,6 @@ document.addEventListener("click", (event) => {
     const scenario = selected && relatedScenario(project, selected);
     visual.scenario = Math.max(0, project.scenarios.indexOf(scenario));
     visual.step = 0;
-  }
-  if (target.hasAttribute("data-warnings")) {
-    state.tab = "modules";
-    state.filter = "";
   }
   if (target.hasAttribute("data-machine")) {
     const scene = sceneData(current().project, selectedScenario());

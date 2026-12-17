@@ -23,3 +23,11 @@ def start_meeting(button, state):
 @event(off_button, 'Pressed')
 def power_off(button, state):
     screen.Set('Power', 'Off')
+
+
+from extronlib.system import Timer
+
+
+@Timer(0.5)
+def poll_power(timer, count):
+    screen.Update('Power')

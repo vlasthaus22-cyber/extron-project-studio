@@ -16,8 +16,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from studio.analyze import Analysis, compare
-from studio.changes import command_options, make_plan, pack, parse_request, suggestions
-from studio.project import MAX_UPLOAD, ProjectError, collect_files, read_archive
+from studio.changes import action_catalog, command_options, make_plan, pack, parse_request, suggestions
+from studio.project import MAX_UPLOAD, ProjectError, collect_files, decode_source, read_archive
 
 
 ROOT = Path(__file__).resolve().parent
@@ -27,6 +27,8 @@ ASSETS = {
     "/drawing.js": ("drawing.js", "text/javascript; charset=utf-8"),
     "/views.js": ("views.js", "text/javascript; charset=utf-8"),
     "/views.css": ("views.css", "text/css; charset=utf-8"),
+    "/review.js": ("review.js", "text/javascript; charset=utf-8"),
+    "/review.css": ("review.css", "text/css; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 PROJECTS = OrderedDict()
@@ -94,9 +96,13 @@ def report(project):
             lines.append(f"- **{block['name']}** · {block['kind']}, строка {block['line']}. {block['summary']}")
             lines.extend(f"  - Строка {action['line']}. {action['text']}." for action in block["actions"])
         lines.append("")
-    if project.warnings:
-        lines.extend(["## Ошибки разбора", ""])
-        lines.extend(f"- {item['path']}: {item['message']}" for item in project.warnings)
+    lines.extend(["## Диагностика", ""])
+    for issue in project.issues:
+        lines.append(f"- {issue['title']} · {issue['path']}:{issue['line']}. {issue['detail']}")
+    if not project.issues:
+        lines.append("По доступным проверкам замечаний нет.")
+    for timer in project.periods:
+        lines.append(f"- {timer['family']} · {timer['callback']} · {timer['expr']} с · {timer['path']}:{timer['line']}")
     return "\n".join(lines)
 
 
@@ -105,7 +111,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.2"
+    server_version = "ExtronStudio/0.3"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -154,9 +160,13 @@ class Handler(BaseHTTPRequestHandler):
                 project = load_project(query.get("id", [""])[0])
                 path = query.get("path", [""])[0]
                 module = project.modules.get(path)
-                if module is None:
-                    raise ProjectError("Исходник не разобран.")
-                self.json({"code": module.text})
+                if path not in project.files or not path.lower().endswith(".py"):
+                    raise ProjectError("Исходник не найден.")
+                try:
+                    code = module.text if module else decode_source(project.files[path])[0]
+                except (ValueError, SyntaxError, LookupError) as error:
+                    raise ProjectError("Проверьте размер и кодировку исходника.") from error
+                self.json({"code": code})
                 return
             if url.path == "/api/report":
                 project = load_project(query.get("id", [""])[0])
@@ -224,11 +234,14 @@ class Handler(BaseHTTPRequestHandler):
             for target in targets:
                 del target["node"]
             self.json({"drivers": suggestions(primary, donor, data.get("device")),
+                       "actions": action_catalog(donor) if donor else [],
                        "commandTargets": targets, "commandNames": names})
         elif action in {"/api/preview", "/api/export"}:
             files, diffs = make_plan(primary, donor, data.get("plan", {}))
             if action == "/api/preview":
-                self.json({"files": diffs})
+                changed = Analysis(primary.name, files)
+                self.json({"files": diffs, "issues": changed.issues, "before": len(primary.issues),
+                           "target": primary.name, "preserved": bool(data["plan"].get("preserve") or data["plan"].get("actions"))})
             else:
                 safe_name = re.sub(r"[^\w.-]+", "-", primary.name).strip(".-") or "project"
                 self.respond(pack(files), "application/zip", filename=f"{safe_name}-edited.zip")

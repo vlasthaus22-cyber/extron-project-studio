@@ -4,12 +4,13 @@ import ast
 import builtins
 import difflib
 import io
+import math
 import re
 import symtable
 from pathlib import PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .analyze import COMMAND_METHODS, DEFINITIONS, dotted, target_assign
+from .analyze import Analysis, COMMAND_METHODS, DEFINITIONS, MOVABLE_METHODS, dotted, scope_nodes, target_assign
 from .project import ProjectError, collect_files
 
 
@@ -390,9 +391,134 @@ def add_comments(primary, edits):
             edits.setdefault(module.path, []).append((point, point, comment))
 
 
+def adjust_periods(primary, changes, edits):
+    for timer, seconds in changes.items():
+        if timer not in primary.period_nodes:
+            raise ProjectError("Интервал не найден или вычисляется при запуске.")
+        if type(seconds) not in (int, float) or not 0 < seconds < 1e15 or not math.isfinite(seconds):
+            raise ProjectError("Укажите положительный конечный интервал в секундах.")
+        path, node, existing = primary.period_nodes[timer]
+        if seconds != existing:
+            code = primary.modules[path].text
+            edits.setdefault(path, []).append((*span(code, node), repr(seconds)))
+
+
+def action_catalog(project):
+    """Only independent command statements with literal parameters can be rebound."""
+    catalog = []
+    for path, module in project.modules.items():
+        for node in ast.walk(module.tree):
+            if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
+                continue
+            call = node.value
+            if not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name):
+                continue
+            method = call.func.attr
+            if method not in MOVABLE_METHODS:
+                continue
+            if any(not kw.arg for kw in call.keywords):
+                continue
+            args = []
+            for value in call.args + [kw.value for kw in call.keywords]:
+                if isinstance(value, ast.Name) and value.id.isupper():
+                    constant = module.values.get(value.id)
+                    if value.id not in module.values or type(constant) not in (str, int, float, bool):
+                        break
+                    value = ast.Constant(constant)
+                try:
+                    ast.literal_eval(value)
+                except (TypeError, ValueError):
+                    break
+                args.append(ast.unparse(value))
+            else:
+                for index, keyword in enumerate(call.keywords, len(call.args)):
+                    args[index] = f"{keyword.arg}={args[index]}"
+                catalog.append({"id": f"{path}:{call.lineno}:{call.col_offset}",
+                                "path": path, "line": call.lineno, "receiver": call.func.value.id,
+                                "method": method, "command": f"{method}({', '.join(args)})"})
+    return catalog
+
+
+def add_actions(primary, donor, plan, edits):
+    if not donor:
+        raise ProjectError("Для переноса команд нужен проект-образец.")
+    handler = next((block for block in primary.blocks if block["id"] == plan.get("handler")
+                    and block["transferable"] and block["triggers"]), None)
+    if not handler:
+        raise ProjectError("Выберите обработчик в изменяемом проекте.")
+    path = handler["path"]
+    module = primary.modules[path]
+    function = next(node for node in module.tree.body if isinstance(node, DEFINITIONS) and node.lineno == handler["line"])
+    devices = available_arguments(primary, path)
+    options = {item["id"]: item for item in action_catalog(donor)}
+    scope = symtable.symtable(module.text, path, "exec")
+    local = next(child for child in scope.get_children() if child.get_lineno() == function.lineno)
+    calls = []
+    for item in plan["selected"]:
+        action = options.get(item["id"])
+        target = item["device"]
+        if not action or target not in devices or not target.isidentifier():
+            raise ProjectError("Выберите команду образца и существующее устройство в модуле обработчика.")
+        if target in local.get_identifiers() and not local.lookup(target).is_global():
+            raise ProjectError(f"Внутри обработчика имя {target} занято локальной переменной.")
+        family = devices[target].info["family"]
+        method = action["method"]
+        if method in {"ShowPage", "ShowPopup", "HidePopup"} and family != "UIDevice":
+            raise ProjectError("Для страниц и окон выберите панель оператора.")
+        if method in {"Set", "Update"} and family not in MODEL_CLASSES:
+            raise ProjectError(f"Для {method} выберите устройство с драйвером.")
+        if method in {"SetLevel", "SetText", "SetState"} and family not in {
+                "Button", "Label", "Level", "Slider", "RelayInterface", "DigitalIOInterface", "FlexIOInterface"}:
+            raise ProjectError(f"Для {method} выберите подходящий элемент интерфейса или выход.")
+        calls.append(f"{target}.{action['command']}")
+    if not calls:
+        raise ProjectError("Отметьте хотя бы одно действие образца.")
+    lines = module.text.splitlines(keepends=True)
+    eol = newline(module.text)
+    if plan.get("statement"):
+        statement = next((stmt for stmt in scope_nodes(function.body)
+                          if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+                          and method_of_action(stmt.value)
+                          and f"{stmt.value.lineno}:{stmt.value.col_offset}" == plan["statement"]), None)
+        if not statement or len(calls) != 1:
+            raise ProjectError("Для точечной замены выберите одну исходную команду и одну команду образца.")
+        edits.setdefault(path, []).append((*span(module.text, statement.value), calls[0]))
+        return
+    body = function.body[1:] if ast.get_docstring(function, clean=False) is not None else function.body
+    if not body or body[0].lineno <= function.lineno or getattr(body[0], "decorator_list", []):
+        raise ProjectError("Для переноса выберите многострочный обработчик с телом.")
+    first = body[0]
+    start = sum(map(len, lines[:first.lineno - 1]))
+    line = lines[first.lineno - 1]
+    indent = line[:len(line) - len(line.lstrip())]
+    if plan.get("replace"):
+        if not all(isinstance(node, ast.Pass) or isinstance(node, ast.Expr) and
+                   isinstance(node.value, ast.Call) and method_of_action(node.value) for node in body):
+            raise ProjectError("В теле есть условия, вычисления или вызовы функций. Добавьте действия в начало либо выберите другой обработчик.")
+        end = span(module.text, body[-1])[1]
+        replacement = eol.join(indent + call for call in calls)
+    else:
+        end = start
+        replacement = "".join(indent + call + eol for call in calls)
+    edits.setdefault(path, []).append((start, end, replacement))
+
+
+def method_of_action(call):
+    return isinstance(call.func, ast.Attribute) and call.func.attr in MOVABLE_METHODS
+
+
+def hardware(project):
+    return [(device.module.path, device.info["name"], device.driver, ast.dump(device.call),
+             device.info["fields"], device.info["model"]) for device in project.devices]
+
+
 def make_plan(primary, donor, plan):
     files = primary.files.copy()
     edits, imports, append = {}, {}, {}
+    if plan.get("periods"):
+        adjust_periods(primary, plan["periods"], edits)
+    if plan.get("actions"):
+        add_actions(primary, donor, plan["actions"], edits)
     if plan.get("device"):
         edit_device(primary, donor, files, plan["device"], edits, imports)
     if plan.get("comments"):
@@ -455,6 +581,10 @@ def make_plan(primary, donor, plan):
     if not any(primary.files.get(path) != data for path, data in files.items()):
         raise ProjectError("Выберите хотя бы одно изменение.")
     collect_files(files.items())
+    if plan.get("preserve") or plan.get("actions"):
+        updated = Analysis(primary.name, files)
+        if hardware(primary) != hardware(updated):
+            raise ProjectError("Правка меняет объявления оборудования или подключения. Выберите перенос отдельных команд на существующие устройства.")
     for path, data in sorted(files.items(), key=lambda item: (PurePosixPath(item[0]).name != "main.py", item[0])):
         if primary.files.get(path) == data:
             continue
