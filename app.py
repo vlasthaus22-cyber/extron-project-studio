@@ -111,7 +111,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.4"
+    server_version = "ExtronStudio/0.5"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -206,6 +206,16 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"id": register(project), "project": project.view()})
             return
         data = json.loads(self.body(256 * 1024) or b"{}")
+        if action == "/api/atlas":
+            project = load_project(data.get("id"))
+            try:
+                from studio.atlas_pdf import atlas_pdf
+            except ModuleNotFoundError as error:
+                raise ProjectError("Для выгрузки PDF установите ReportLab командой python -m pip install "
+                                   "-r requirements-pdf.txt и перезапустите студию.") from error
+            document = atlas_pdf(project, demo=data.get("demo") is True, secondary=data.get("side") == "secondary")
+            self.respond(document, "application/pdf", filename="Атлас.pdf")
+            return
         if action == "/api/demo":
             response = {}
             for side, name in (("primary", "Переговорная · демо"), ("secondary", "Учебный зал · демо")):

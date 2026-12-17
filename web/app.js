@@ -572,6 +572,22 @@ document.addEventListener("click", (event) => {
   if (!button) return;
   const { action, side, id } = button.dataset;
   switch (action) {
+    case "atlas-pdf":
+      void busy(async () => {
+        const loaded = current();
+        const name = $(".atlas-cover h1").textContent.replace(/[\\/:*?"<>|]+/g, "-");
+        button.disabled = true;
+        button.textContent = "Готовим PDF…";
+        notify();
+        try {
+          const blob = await api("atlas", { id: loaded.id, side: state.side, demo: loaded.demo }, { binary: true });
+          download(blob, `Атлас — ${name}.pdf`);
+        } finally {
+          button.disabled = false;
+          button.innerHTML = `${icon("download")} Скачать PDF`;
+        }
+      });
+      break;
     case "demo":
       void busy(() => loadDemo(true));
       break;

@@ -10,3 +10,5 @@ __pycache__/
 /exports/
 /projects/
 /test-results/
+/output/pdf/
+/tmp/pdfs/

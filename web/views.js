@@ -395,7 +395,10 @@ function atlasView() {
         <h1 title="${esc(name)}">${esc(name)}</h1>
         <p>${loaded.demo ? "Демонстрационный проект" : slotLabel(state.side)}</p>
         <canvas aria-hidden="true"></canvas>
-        <div class="atlas-signature">Global Scripter</div>
+        <div class="atlas-base">
+          <div class="atlas-signature">Global Scripter</div>
+          <button type="button" class="atlas-download" data-action="atlas-pdf">${icon("download")} Скачать PDF</button>
+        </div>
       </div>
       <section class="atlas-paper">${atlasPage(loaded)}</section>
     </div>

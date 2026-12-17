@@ -834,6 +834,28 @@ body[data-page="atlas"] {
   color: #d4deff;
   margin-top: 10px;
 }
+.atlas-base {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.atlas-base .atlas-download {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font: 600 14px "Segoe UI", sans-serif;
+  border: 1px solid #ffffff99;
+  padding: 9px 13px;
+  border-radius: 4px;
+  color: white;
+}
+.atlas-download:hover,
+.atlas-download:focus-visible {
+  color: var(--accent);
+  background: white;
+}
 .atlas-signature {
   display: flex;
   align-items: center;
@@ -999,6 +1021,18 @@ body[data-page="atlas"] {
   }
   .atlas-paper nav button,
   .atlas-paper footer {
+    font-size: 13px;
+  }
+}
+@media (max-width: 440px), (min-width: 761px) and (max-width: 895px) {
+  .atlas-signature {
+    font-size: 15px;
+  }
+  .atlas-signature:before {
+    display: none;
+  }
+  .atlas-base .atlas-download {
+    padding: 8px;
     font-size: 13px;
   }
 }
