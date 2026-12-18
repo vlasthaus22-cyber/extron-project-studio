@@ -514,9 +514,9 @@ def hardware(project):
              device.info["fields"], device.info["model"]) for device in project.devices]
 
 
-def make_plan(primary, donor, plan):
+def make_plan(primary, donor, plan, *, repair_edits=None):
     files = primary.files.copy()
-    edits, imports, append = {}, {}, {}
+    edits, imports, append = repair_edits if repair_edits is not None else {}, {}, {}
     if plan.get("suggestion"):
         choice = plan["suggestion"]
         record = primary.assistant.get(choice["id"])
@@ -614,8 +614,9 @@ def make_plan(primary, donor, plan):
             after = ""
         patch = list(difflib.unified_diff(before.splitlines(), after.splitlines(),
                                         fromfile=path if before else "/dev/null", tofile=path, lineterm=""))
+        limit = len(patch) if repair_edits is not None else 450
         diffs.append({"path": path, "mode": "Изменён" if path in primary.files else "Добавлен",
-                      "diff": "\n".join(patch[:450]), "truncated": len(patch) > 450})
+                      "diff": "\n".join(patch[:limit]), "truncated": len(patch) > limit})
     return files, diffs
 
 

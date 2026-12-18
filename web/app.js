@@ -355,6 +355,15 @@ function changeView() {
   </div>`;
 }
 
+function diffMarkup(files) {
+  return `<div class="list fields">${files.map((file, index) => `<details class="record"${index === 0 ? " open" : ""}>
+      <summary>${esc(file.path)} <span class="pill">${esc(file.mode)}</span></summary>
+      <pre class="patch" tabindex="0">${file.diff.split("\n").map((line) => `<span class="${line.startsWith("+") ? "plus" :
+        line.startsWith("-") ? "minus" : line.startsWith("@@") ? "context" : ""}">${esc(line) || " "}</span>`).join("")}</pre>
+      ${file.truncated ? `<p class="muted">Показаны первые 450 строк правок к файлу.</p>` : ""}
+    </details>`).join("")}</div>`;
+}
+
 function previewMarkup() {
   if (!state.preview) return "";
   return `<section id="preview" class="panel"><h2>Предварительный просмотр</h2>
@@ -363,12 +372,7 @@ function previewMarkup() {
     <details class="after-review"><summary>Замечания после правок · ${state.preview.before} → ${state.preview.issues.length}</summary>
       ${state.preview.issues.map(issue=>`<p class="prose">${esc(issue.path)}:${issue.line} · ${esc(issue.title)} · ${esc(issue.detail)}</p>`).join("")}
     </details>
-    <div class="list fields">${state.preview.files.map((file, index) => `<details class="record"${index === 0 ? " open" : ""}>
-      <summary>${esc(file.path)} <span class="pill">${esc(file.mode)}</span></summary>
-      <pre class="patch" tabindex="0">${file.diff.split("\n").map((line) => `<span class="${line.startsWith("+") ? "plus" :
-        line.startsWith("-") ? "minus" : line.startsWith("@@") ? "context" : ""}">${esc(line) || " "}</span>`).join("")}</pre>
-      ${file.truncated ? `<p class="muted">Показаны первые 450 строк правок к файлу.</p>` : ""}
-    </details>`).join("")}</div></section>`;
+    ${diffMarkup(state.preview.files)}</section>`;
 }
 
 function render() {
@@ -440,10 +444,10 @@ async function upload(input, folder) {
       files.forEach((item, index) => body.append(`file${index}`, item, "source"));
     }
     const loaded = await api("upload", null, { body, headers: { "X-Project-Name": encodeURIComponent(name) } });
-    if (state[side]) release([state[side].id]);
+    if (state[side]) release(projectIds(state[side]));
     const other = side === "primary" ? "secondary" : "primary";
     if (state[other]?.demo && !state[other].explicit) {
-      release([state[other].id]);
+      release(projectIds(state[other]));
       state[other] = null;
     }
     state[side] = loaded;
@@ -562,7 +566,7 @@ function chooseDevice(id) {
 async function loadDemo(explicit) {
   notify("Открываем демонстрационные проекты…");
   const demo = await api("demo");
-  release([state.primary?.id, state.secondary?.id].filter(Boolean));
+  release([...projectIds(state.primary), ...projectIds(state.secondary)]);
   state.primary = { ...demo.primary, demo: true, explicit };
   state.secondary = { ...demo.secondary, demo: true, explicit };
   state.side = "primary";
@@ -630,7 +634,7 @@ document.addEventListener("click", (event) => {
       break;
     case "remove-project":
       if (state.busy) return;
-      release([state[side].id]);
+      release(projectIds(state[side]));
       state[side] = null;
       state.side = state.primary ? "primary" : "secondary";
       resetDerived();

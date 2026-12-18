@@ -51,8 +51,12 @@ function issueRows(issues, side, actionable = false) {
         (item) => `<div class="issue ${item.kind}">
       <small>${issueLabels[item.kind]}</small>
       <div><strong>${esc(item.title)}</strong><p>${esc(item.detail)}</p>
-      ${sourceLink(side, item.path, item.line)}</div>
-      ${actionable && item.timer ? button("Настроить период", "tune", { small: true, attrs: `data-period="${esc(item.timer)}"` }) : ""}
+      ${sourceLink(side, item.path, item.line)}
+      ${actionable && item.manual ? `<p>Вручную · ${esc(item.manual)}</p>` : ""}</div>
+      ${actionable && (item.timer || item.fix) ? `<div class="issue-tools">
+        ${item.fix ? button("Исправить", "repair-one", {small:true, attrs:`data-issue="${item.id}" title="${esc(item.fix)}"`}) : ""}
+        ${item.timer ? button("Настроить период", "tune", { small: true, attrs: `data-period="${esc(item.timer)}"` }) : ""}
+      </div>` : ""}
     </div>`,
       )
       .join("") || `<p class="prose">По доступным проверкам замечаний нет.</p>`
@@ -81,7 +85,9 @@ function reviewView() {
       : "";
   return `${title("Проверка кода", "Диагностика", project.name, switcher)}
   <div class="plan">
+    ${repairPanel(current())}
     <section class="panel">
+      <h2>${current().original ? "Замечания в открытой копии" : "Замечания в исходном проекте"}</h2>
       <div class="tabs">${[["", "Все"], ...Object.entries(issueLabels)].map(([key, label]) => `<button class="button button-outline small" data-filter="${key}" aria-pressed="${key === filter}">${label} · ${project.issues.filter((i) => !key || i.kind === key).length}</button>`).join("")}</div>
       ${issueRows(items, state.side, true)}
       <p class="prose">Студия отмечает повторные команды, постоянные циклы без видимой паузы и обмен по таймеру с периодом меньше секунды. Оценка основана на коде. Реальная частота зависит от условий выполнения.</p>

@@ -60,9 +60,15 @@ def argument(call, index, *names):
 
 def inspect_project(project):
     issues, periods, nodes = [], [], {}
+    project.repair_nodes = {}
 
-    def add(kind, path, line, title, detail, timer=None):
-        issues.append(dict(kind=kind, path=path, line=line or 1, title=title, detail=detail, timer=timer))
+    def add(kind, path, line, title, detail, timer=None, *, rule=None, candidate=None):
+        index = len(issues)
+        item = dict(kind=kind, path=path, line=line or 1, title=title, detail=detail, timer=timer,
+                    id=index, rule=rule)
+        if candidate is not None:
+            project.repair_nodes[index] = candidate
+        issues.append(item)
 
     for warning in project.warnings:
         add("error", warning["path"], warning["line"], "Ошибка разбора", warning["message"])
@@ -135,7 +141,8 @@ def inspect_project(project):
                     signature = ast.dump(call)
                     if signature == previous:
                         add("spam", path, stmt.lineno, "Одинаковые вызовы подряд",
-                            f"{ast.unparse(call.func)} повторяется с теми же аргументами. Проверьте, нужен ли повтор.")
+                            f"{ast.unparse(call.func)} повторяется с теми же аргументами. Проверьте, нужен ли повтор.",
+                            rule="duplicate", candidate=stmt)
                     setting = None
                     if method(call) == "Set" and len(call.args) >= 2 and all(isinstance(a, ast.Constant) for a in call.args[:2]):
                         setting = ast.dump(ast.Call(func=call.func, args=[call.args[0], ast.Constant(None), *call.args[2:]],
@@ -150,7 +157,7 @@ def inspect_project(project):
                 if any(method(call) in TRAFFIC for call in calls) and not any(
                         ast.unparse(call.func).split(".")[-1] in {"sleep", "Wait", "wait"} for call in calls):
                     add("spam", path, node.lineno, "Обмен в постоянном цикле",
-                        "Внутри цикла не видно паузы. Проверьте условие выхода и ограничьте частоту команд.")
+                        "Внутри цикла не видно паузы. Проверьте условие выхода и ограничьте частоту команд.", rule="loop")
             if not isinstance(node, ast.Call):
                 continue
             if method(node) == "SubscribeStatus":
@@ -163,7 +170,8 @@ def inspect_project(project):
                                 and requested.value == command.value
                                 and ast.dump(call.func.value) == ast.dump(node.func.value)):
                             add("spam", path, call.lineno, "Возможная петля обратной связи",
-                                f"{callback.id} запрашивает тот же статус {command.value}, на который подписан в строке {node.lineno}. Проверьте повторное срабатывание.")
+                                f"{callback.id} запрашивает тот же статус {command.value}, на который подписан в строке {node.lineno}. Проверьте повторное срабатывание.",
+                                rule="feedback", candidate=(node, functions[callback.id][0], call))
                 continue
             name = ast.unparse(node.func)
             root, _, suffix = name.partition(".")
@@ -209,10 +217,12 @@ def inspect_project(project):
             nodes[timer] = (path, expr, seconds)
             if seconds <= 0:
                 add("error", path, node.lineno, "Неположительный интервал",
-                    f"Проверьте период {callback_name} и задайте положительное значение.", timer)
+                    f"Проверьте период {callback_name} и задайте положительное значение.", timer,
+                    rule="period", candidate=(node, function) if family == "Timer" else None)
             elif family == "Timer" and seconds < FAST_SECONDS and commands:
                 add("spam", path, node.lineno, "Возможный спам по таймеру",
-                    f"{callback_name} запускается каждые {seconds:g} с. Проверьте частоту вызовов {', '.join(sorted(set(commands)))}.", timer)
+                    f"{callback_name} запускается каждые {seconds:g} с. Проверьте частоту вызовов {', '.join(sorted(set(commands)))}.", timer,
+                    rule="period", candidate=(node, function))
     schedules = {}
     for timer in periods:
         if timer["family"] != "Timer" or not timer["seconds"]:

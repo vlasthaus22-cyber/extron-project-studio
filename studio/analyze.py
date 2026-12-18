@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from .project import decode_source
 from .inspection import inspect_project
 from .equipment import enrich, module_links, local_path
+from .repairs import qualify_repairs
 
 
 INTERFACES = {
@@ -445,6 +446,7 @@ class Analysis:
         self.blocks = [block for module in self.modules.values() for block in module.blocks]
         self.scenarios = scenarios(self.modules, self.blocks)
         self.issues, self.periods, self.period_nodes = inspect_project(self)
+        qualify_repairs(self)
         from .assistant import analyze_commands
         self.assistant = analyze_commands(self)
 

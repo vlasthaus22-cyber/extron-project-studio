@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from studio.analyze import Analysis, compare
 from studio.changes import action_catalog, command_options, make_plan, pack, parse_request, suggestions
 from studio.project import MAX_UPLOAD, ProjectError, collect_files, decode_source, read_archive
+from studio.repairs import repair
 
 
 ROOT = Path(__file__).resolve().parent
@@ -28,6 +29,7 @@ ASSETS = {
     "/views.js": ("views.js", "text/javascript; charset=utf-8"),
     "/views.css": ("views.css", "text/css; charset=utf-8"),
     "/review.js": ("review.js", "text/javascript; charset=utf-8"),
+    "/repair.js": ("repair.js", "text/javascript; charset=utf-8"),
     "/review.css": ("review.css", "text/css; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
     "/map.css": ("map.css", "text/css; charset=utf-8"),
@@ -41,7 +43,8 @@ def register(project):
     with LOCK:
         key = uuid.uuid4().hex
         PROJECTS[key] = project
-        while len(PROJECTS) > 6:
+        # Two projects, their originals and previews, plus room for a new upload or demo pair.
+        while len(PROJECTS) > 8:
             PROJECTS.popitem(last=False)
         return key
 
@@ -114,7 +117,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.6"
+    server_version = "ExtronStudio/0.7"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -209,6 +212,20 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"id": register(project), "project": project.view()})
             return
         data = json.loads(self.body(256 * 1024) or b"{}")
+        if action == "/api/repair":
+            project = load_project(data.get("id"))
+            updated, report = repair(project, data)
+            if updated:
+                updated.is_repaired = True
+                report["copy"] = {"id": register(updated), "project": updated.view()}
+            self.json(report)
+            return
+        if action == "/api/repair-export":
+            project = load_project(data.get("id"))
+            if not getattr(project, "is_repaired", False):
+                raise ProjectError("Сначала подготовьте исправленную копию.")
+            self.respond(pack(project.files), "application/zip", filename="Исправленный проект.zip")
+            return
         if action == "/api/annotate":
             project = load_project(data.get("id"))
             device = next((d.info for d in project.devices if d.info["id"] == data.get("device")), None)
