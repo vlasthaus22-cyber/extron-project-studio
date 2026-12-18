@@ -13,7 +13,8 @@ function alignmentPanel() {
     return `<section class="panel alignment">${heading}<p role="status">Сопоставляем сценарии…</p></section>`;
   const rows = plan.groups.flatMap((g) => g.rows);
   const same = rows.filter((r) => r.kind === "same").length;
-  const possible = rows.filter((r) => ["add", "replace"].includes(r.kind));
+  const possible = rows.filter((r) => ["add", "replace", "logic"].includes(r.kind));
+  const whole = possible.filter((r) => r.kind === "logic").length;
   const options = (items, selected, empty) =>
     `<option value="">${empty}</option>` +
     items
@@ -23,14 +24,15 @@ function alignmentPanel() {
       )
       .join("");
   const card = (g, i) => {
+    const moduleOnly = g.block === "status" || g.block === "timer";
     const target = g.choices.find((t) => t.id === g.selected);
     return `<article class="match-event" data-match-index="${i}">
-      <div class="match-head"><div><small>Сценарий образца</small><h3>${esc(g.label)}</h3>
+      <div class="match-head"><div><small>${g.block ? "Перенос целиком" : "Сценарий образца"}</small><h3>${esc(g.label)}</h3>
       ${sourceLink(otherSide(state.target), g.path, g.line)}</div>
       ${
         g.choices.length
-          ? `<label class="field">Событие в изменяемом проекте
-        <select data-match-event="${i}">${options(g.choices, g.selected, "Выберите событие")}</select>
+          ? `<label class="field">${moduleOnly ? "Модуль для запуска" : "Событие в изменяемом проекте"}
+        <select data-match-event="${i}">${options(g.choices, g.selected, moduleOnly ? "Выберите модуль" : "Выберите событие")}</select>
         </label>`
           : ""
       }
@@ -48,25 +50,35 @@ function alignmentPanel() {
               .join("")}</div>`
           : ""
       }
+      ${
+        g.period != null && g.rows.some((r) => r.kind === "logic")
+          ? `<div class="logic-period">
+      <label class="field">Период таймера, с<input type="number" min="1" max="86400" step="any" required data-match-interval="${i}" value="${esc(g.period)}"></label>
+      <span>В образце · ${esc(g.originalPeriod)} с. ${g.originalPeriod < 1 ? "Для частого таймера предложено 10 секунд. Проверьте задержку перед переносом." : "Допустимый интервал от 1 секунды до 24 часов."}</span></div>`
+          : ""
+      }
       ${g.rows
         .map(
           (r) => `<div class="match-row">
-        <label>${r.kind === "add" || r.kind === "replace" ? `<input type="checkbox" data-match-row="${esc(r.id)}" ${plan.checked.has(r.id) ? "checked" : ""}>` : ""}
+        <label>${["add", "replace", "logic"].includes(r.kind) ? `<input type="checkbox" data-match-row="${esc(r.id)}" ${plan.checked.has(r.id) ? "checked" : ""}>` : ""}
           ${esc(r.label)}</label>
         <span>${esc(r.reason || "Добавить")}<code>${esc((r.device ? r.device + "." : "") + r.command)}</code>${r.evidence ? `<small>${esc(r.evidence)}</small>` : ""}</span>
-        ${sourceLink(otherSide(state.target), r.path, r.line)}</div>`,
+        ${sourceLink(otherSide(state.target), r.path, r.line)}
+        ${r.source ? `<details class="logic-code"><summary>Код обработчика · вспомогательных функций ${r.dependencies}</summary><pre class="patch">${esc(r.source)}</pre></details>` : ""}</div>`,
         )
         .join("")}
     </article>`;
   };
   return `<section class="panel alignment">${heading}
     <p class="prose">Образец — <strong>${esc(donorProject().project.name)}</strong>. Изменится копия «${esc(targetProject().project.name)}». Уже совпадает действий · ${same}. Доступно для переноса · ${possible.length}.</p>
+    ${whole ? `<div class="logic-guide"><span>Целых обработчиков для переноса · ${whole}. Проверьте устройства и отметьте нужные блоки.</span> ${button("К созданию копии ↓", "alignment-jump", { small:true })}</div>` : ""}
     ${plan.groups.map(card).join("") || '<p class="prose">В образце не найдены обработчики событий. Проверьте раздел «Модули» и ручной перенос логики.</p>'}
     ${
       possible.length
         ? `<div class="match-footer">
-      <p class="prose">Добавления отмечены заранее. Замены существующих команд выберите отдельно. Прочие действия и подключения сохранятся. Поддержку команд драйвером и наличие страниц панели проверьте перед загрузкой.</p>
+      <p class="prose">Простые добавления отмечены заранее. Целые обработчики и замены выбираются отдельно. Прочие действия и подключения сохранятся. Поддержку команд драйвером и наличие страниц панели проверьте перед загрузкой.</p>
       <div class="button-group">${button(`Создать исправленную копию · ${plan.checked.size}`, "alignment-apply", { style: "button-primary", icon: "bolt", attrs: plan.checked.size ? "" : "disabled" })}
+      ${whole ? button("Отметить всю логику", "alignment-logic", { style: "button-outline" }) : ""}
       ${button("Снять выбор", "alignment-none", { style: "button-text" })}
       ${button("Выбрать добавления", "alignment-add", { style: "button-text" })}</div></div>`
         : ""
@@ -86,6 +98,7 @@ async function loadAlignment(previous = null, focusIndex = null) {
     reference: donorProject().id,
     events: { ...previous?.events },
     devices: { ...previous?.devices },
+    intervals: { ...previous?.intervals },
     loading: true,
   };
   state.alignment = plan;
@@ -121,11 +134,19 @@ function applyAlignment() {
   if (state.busy || !plan?.checked?.size) return;
   const loaded = targetProject();
   const side = state.target;
-  const { id, reference, events, devices } = plan;
+  for (const field of document.querySelectorAll("[data-match-interval]")) if (!field.reportValidity()) return;
+  const { id, reference, events, devices, intervals } = plan;
   if (loaded.id !== id || donorProject()?.id !== reference) return;
   void busy(async () => {
     notify("Создаём копию и проверяем выбранные действия…");
-    const report = await api("align", { id, reference, events, devices, selected: [...plan.checked] });
+    const report = await api("align", {
+      id,
+      reference,
+      events,
+      devices,
+      intervals,
+      selected: [...plan.checked],
+    });
     if (state.alignment !== plan || loaded !== targetProject()) {
       release([report.copy.id]);
       notify();
@@ -147,6 +168,12 @@ document.addEventListener("change", (event) => {
   const { matchEvent, matchDevice, matchRow, group } = input.dataset;
   const plan = state.alignment;
   if (!plan || plan.loading) return;
+  const i = input.dataset.matchInterval;
+  if (i !== undefined) {
+    if (!input.reportValidity()) return;
+    plan.intervals[plan.groups[i].id] = input.valueAsNumber;
+    void loadAlignment(plan, i);
+  }
   if (matchEvent !== undefined) {
     const g = plan.groups[matchEvent];
     plan.events[g.id] = input.value;
@@ -180,7 +207,13 @@ document.addEventListener("click", (event) => {
     changePage("compare");
   }
   if (action === "alignment-load") void loadAlignment();
+  if (action === "alignment-jump") $(".match-footer")?.scrollIntoView({ block: "center" });
   if (action === "alignment-apply") applyAlignment();
+  if (action === "alignment-logic") {
+    const plan = state.alignment;
+    for (const g of plan.groups) for (const row of g.rows) if (row.kind === "logic") plan.checked.add(row.id);
+    refreshAlignment();
+  }
   if (action === "alignment-none" || action === "alignment-add") {
     const plan = state.alignment;
     plan.checked.clear();

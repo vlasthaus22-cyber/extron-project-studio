@@ -20,3 +20,9 @@ class EthernetClass(EthernetClientInterface):
 
     def UpdateInput(self, value=None, qualifier=None):
         """Пример запроса активного видеовхода."""
+
+    def ReadStatus(self, command, qualifier=None):
+        """Демонстрационное чтение состояния без подключения к оборудованию."""
+
+    def SubscribeStatus(self, command, qualifier, callback):
+        """Пример регистрации обработчика статуса для статического анализа."""

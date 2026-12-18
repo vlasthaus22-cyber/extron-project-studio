@@ -13,3 +13,9 @@ class EthernetClass(EthernetClientInterface):
 
     def Update(self, command, qualifier=None):
         """Демонстрационный запрос статуса."""
+
+    def ReadStatus(self, command, qualifier=None):
+        """Демонстрационное чтение состояния без подключения к оборудованию."""
+
+    def SubscribeStatus(self, command, qualifier, callback):
+        """Пример регистрации обработчика статуса для статического анализа."""

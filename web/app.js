@@ -576,6 +576,7 @@ async function loadDemo(explicit) {
   else {
     notify();
     render();
+    if (state.page === "compare") await loadComparison();
   }
 }
 
@@ -766,4 +767,4 @@ document.addEventListener("change", (event) => {
 });
 
 render();
-if (["room", "studio", "atlas", "review", "map"].includes(state.page)) void busy(() => loadDemo(false));
+if (["room", "studio", "atlas", "review", "map", "compare"].includes(state.page)) void busy(() => loadDemo(false));

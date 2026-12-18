@@ -7,6 +7,7 @@ from .analyze import Analysis, EVENTS, dotted, resolve_alias
 from .changes import MODEL_CLASSES, action_catalog, hardware, make_plan, newline, span
 from .equipment import local_path
 from .project import ProjectError
+from .transfer_logic import combine_changes, extend_plan
 
 
 UI = {"ShowPage": {"UIDevice"}, "ShowPopup": {"UIDevice"}, "HidePopup": {"UIDevice"},
@@ -286,6 +287,7 @@ def build_plan(dest, source, request):
     for warning in source.project.warnings:
         groups.append(dict(id="", label="Ошибка разбора образца", path=warning["path"], line=warning["line"],
                            reason=warning["message"], devices=[], choices=[], rows=[], examples=[], selected=""))
+    extend_plan(dest, source, request, groups, edits)
     return groups, edits
 
 
@@ -322,9 +324,22 @@ def align(project, donor, request):
         raise ProjectError("Выберите доступные действия и проверьте соответствия заново.")
     selected = set(selection)
     edits, applied, owners = defaultdict(list), [], {}
+    registrations = set()
     for group in groups:
         for row in group["rows"]:
             if row["id"] not in selected:
+                continue
+            if row["kind"] == "logic":
+                block = available[row["id"]]
+                if block["conflict"] in registrations:
+                    raise ProjectError("Выбраны пересекающиеся события, таймеры или подписки.")
+                registrations.add(block["conflict"])
+                if group["block"] == "event":
+                    if group["selected"] in owners:
+                        raise ProjectError("Два сценария назначены одному обработчику.")
+                    owners[group["selected"]] = group["id"]
+                edits[block["path"]].extend(block["changes"])
+                applied.append(dict(title=row["label"], action=row["reason"], path=block["path"], line=block["line"]))
                 continue
             target, row, anchor = available[row["id"]]
             if owners.setdefault(target["id"], group["id"]) != group["id"]:
@@ -339,6 +354,7 @@ def align(project, donor, request):
             verb = "Добавлено" if row["kind"] == "add" else "Заменено"
             applied.append(dict(title=row["label"], action=f"{verb} · {target['label']} → {row['device']}. " + row["evidence"],
                                 path=path, line=anchor.lineno if anchor else target["fn"].body[-1].end_lineno))
+    combine_changes(edits)
     files, diffs = make_plan(project, None, {}, repair_edits=edits)
     updated = Analysis(project.name.removesuffix(" · исправлено") + " · исправлено", files, archived=project.archived)
     if hardware(updated) != hardware(project):
@@ -352,7 +368,15 @@ def align(project, donor, request):
     for original, copy in zip(project.devices, updated.devices):
         if original.info.get("manualModel"):
             copy.info["manualModel"] = original.info["manualModel"]
-    checked, _ = build_plan(Index(updated), source, request)
+    # An unselected row can point at an event that now contains a whole block.
+    # Do not let that stale suggestion invalidate a different, selected transfer.
+    events = dict(request.get("events", {}))
+    converted = {g["selected"] for g in groups if g.get("block") == "event"
+                 and owners.get(g["selected"]) == g["id"]}
+    for group in groups:
+        if group["selected"] in converted and owners[group["selected"]] != group["id"]:
+            events[group["id"]] = ""
+    checked, _ = build_plan(Index(updated), source, dict(request, events=events))
     matched = {r["id"] for g in checked for r in g["rows"] if r["kind"] == "same"}
     if not selected <= matched or any(g["reason"] and g["id"] in owners.values() for g in checked):
         raise ProjectError("Повторная проверка не подтвердила состав и порядок выбранных действий.")
@@ -362,7 +386,8 @@ def align(project, donor, request):
             gaps.append(f"{group['label']} — {group['reason']}")
         for row in group["rows"]:
             if row["kind"] != "same":
-                gaps.append(f"{group['label']} · {row['label']} — {row['reason'] or 'не добавлено'}")
+                reason = "обработчик не выбран" if row["kind"] == "logic" else row["reason"] or "не добавлено"
+                gaps.append(f"{group['label']} · {row['label']} — {reason}")
     return updated, dict(scope="По образцу · " + donor.name, files=diffs, applied=applied, gaps=gaps,
                          before=len(project.issues), after=len(updated.issues), remaining=updated.issues,
                          matched=len(matched), skipped=[])

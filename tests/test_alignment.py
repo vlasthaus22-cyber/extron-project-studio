@@ -89,7 +89,12 @@ class AlignmentTests(unittest.TestCase):
                      ["screen.Send('raw')"], ["start(button, state)"], ["return"], ["while True: pass"]]:
             with self.subTest(body=body):
                 target, source = example(["pass"]), example(body)
-                self.assertTrue(plan(target, source)[0]["reason"])
+                group = plan(target, source)[0]
+                if body[0] == "if state:":
+                    self.assertEqual([row["kind"] for row in group["rows"]], ["logic"])
+                    self.assertIn("if state:", group["rows"][0]["source"])
+                else:
+                    self.assertTrue(group["reason"])
                 with self.assertRaises(ProjectError):
                     align(target, source, {"selected": ["main.py:start:0"]})
                 with self.assertRaises(ProjectError):
@@ -158,4 +163,11 @@ class AlignmentTests(unittest.TestCase):
             self.assertEqual(hardware(p), hardware(copy))
             self.assertIn(cmd, copy.files["main.py"])
             self.assertEqual(set(copy.files), set(p.files))
-            self.assertEqual(bool(result["gaps"]), p is b)
+            self.assertEqual(len(result["gaps"]), 3 if p is a else 2)
+            if p is a:
+                self.assertTrue(all("обработчик не выбран" in gap for gap in result["gaps"]))
+                ids = [row["id"] for group in plan(p, d) for row in group["rows"] if row["kind"] == "logic"]
+                staged, report = align(p, d, dict(selected=ids, events={g["id"]: g["choices"][0]["id"]}))
+                self.assertEqual(hardware(p), hardware(staged))
+                self.assertEqual(report["matched"], 3)
+                self.assertIn(b"screen.SubscribeStatus('AudioMute'", staged.files["main.py"])

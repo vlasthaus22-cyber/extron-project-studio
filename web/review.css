@@ -411,3 +411,43 @@ body[data-page="studio"] .issue.spam {
     max-width: 100%;
   }
 }
+.logic-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0;
+  font-size: 14px;
+}
+.logic-period input {
+  width: 140px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+.logic-code {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.logic-code summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--accent-dark);
+}
+.logic-code pre {
+  padding: 12px;
+  overflow: auto;
+  max-height: 340px;
+}
+.logic-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--paper, #f7f5f0);
+  font-size: 14px;
+}
