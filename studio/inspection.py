@@ -72,6 +72,20 @@ def inspect_project(project):
         info = item.info
         path, line = info["path"], info["line"]
         fields = {field["name"]: field["value"] for field in info["fields"]}
+        for conflict in info["conflicts"]:
+            add("check", path, line, "Расхождение параметров устройства", conflict)
+        address = fields.get("Адрес")
+        if address and address != "Не определено" and info["moduleLevel"]:
+            key = ("ip", address.casefold())
+            if key in seen:
+                add("check", path, line, "Повтор адреса", f"{address} также указан у {seen[key]}. "
+                    "Разные службы одного устройства могут использовать общий адрес.")
+            seen[key] = f"{info['name']} · {path}:{line}"
+        if info.get("parentId") and fields.get("Порт") not in (None, "Не определено"):
+            key = ("channel", info["parentId"], fields["Порт"], info["family"])
+            if key in seen:
+                add("check", path, line, "Повтор канала", f"Канал {fields['Порт']} уже используется в {seen[key]}.")
+            seen[key] = f"{path}:{line}"
         port = fields.get("Порт", "")
         numeric = port.removeprefix("-").isdecimal() and len(port) < 20
         if "Ethernet" in info["family"] and numeric and not 1 <= int(port) <= 65535:
@@ -112,7 +126,7 @@ def inspect_project(project):
             for _, statements in ast.iter_fields(node):
                 if not isinstance(statements, list):
                     continue
-                previous = None
+                previous = last_set = None
                 for stmt in statements:
                     call = stmt.value if isinstance(stmt, ast.Expr) else None
                     if method(call) not in TRAFFIC:
@@ -122,6 +136,14 @@ def inspect_project(project):
                     if signature == previous:
                         add("spam", path, stmt.lineno, "Одинаковые вызовы подряд",
                             f"{ast.unparse(call.func)} повторяется с теми же аргументами. Проверьте, нужен ли повтор.")
+                    setting = None
+                    if method(call) == "Set" and len(call.args) >= 2 and all(isinstance(a, ast.Constant) for a in call.args[:2]):
+                        setting = ast.dump(ast.Call(func=call.func, args=[call.args[0], ast.Constant(None), *call.args[2:]],
+                                                    keywords=call.keywords))
+                        if previous and previous != signature and last_set == setting:
+                            add("check", path, stmt.lineno, "Противоречащие команды подряд",
+                                f"Значение {ast.unparse(call.args[0])} сразу меняется. Проверьте порядок команд.")
+                    last_set = setting
                     previous = signature
             if isinstance(node, ast.While) and isinstance(node.test, ast.Constant) and node.test.value:
                 calls = list(events_in(node))
@@ -191,4 +213,16 @@ def inspect_project(project):
             elif family == "Timer" and seconds < FAST_SECONDS and commands:
                 add("spam", path, node.lineno, "Возможный спам по таймеру",
                     f"{callback_name} запускается каждые {seconds:g} с. Проверьте частоту вызовов {', '.join(sorted(set(commands)))}.", timer)
+    schedules = {}
+    for timer in periods:
+        if timer["family"] != "Timer" or not timer["seconds"]:
+            continue
+        for command in set(timer["commands"]):
+            key = (timer["path"], command)
+            if key in schedules:
+                other = schedules[key]
+                add("check", timer["path"], timer["line"], "Возможное пересечение таймеров",
+                    f"{command} вызывают {other['callback']} (строка {other['line']}) и {timer['callback']}. "
+                    "Сверьте статусы и условия запуска.", timer["id"])
+            schedules[key] = timer
     return issues, periods, nodes

@@ -39,7 +39,7 @@ const initialPage = location.hash.slice(1);
 const state = {
   page: Object.hasOwn(nav, initialPage) ? initialPage : "room",
   target: "primary", drafts: {}, directionSet: false, issueFilter: "",
-  side: "primary", primary: null, secondary: null, tab: "flow", filter: "",
+  side: "primary", primary: null, secondary: null, tab: "wiring", filter: "",
   plan: freshPlan(), options: { drivers: [], commandNames: [], commandTargets: [] },
   comparison: null, compareTab: "differences", preview: null, pickerSide: "primary", busy: false,
 };
@@ -190,6 +190,10 @@ function mapResults() {
   const side = loaded === state.primary ? "primary" : "secondary";
   const filter = state.filter.toLocaleLowerCase("ru").trim();
   const match = (fields) => fields.join(" ").toLocaleLowerCase("ru").includes(filter);
+  if (state.tab === "wiring") return wiringMap(project, match);
+  if (state.tab === "links") return moduleMap(project, match);
+  if (state.tab === "route") return commandMap(project, match);
+  if (state.tab === "library") return libraryMap(match);
   if (state.tab === "flow") {
     const results = [...project.blocks].sort((a, b) => Number(!!b.triggers.length) - Number(!!a.triggers.length))
       .filter((block) => match([block.name, block.path, block.kind, block.summary]));
@@ -223,8 +227,9 @@ function mapView() {
   const project = current();
   if (!project) return title("Студия", "Карта проекта") + empty("Откройте проект", "После загрузки здесь появятся блоки логики, модули и подключения.",
     button("Выбрать проект", "focus-upload", { style: "button-primary", icon: "folder" }));
-  const tabs = [["flow", "Логика и события"], ["devices", "Подключения"], ["modules", "Модули и ресурсы"]];
-  return title("Карта проекта", project.project.name, project.project.summary, reportButton(project)) +
+  const tabs = [["wiring", "Схема подключений"], ["links", "Связи модулей"], ["route", "Путь команды"],
+    ["library", "Библиотека"], ["flow", "Логика и события"], ["devices", "Подключения"], ["modules", "Модули и ресурсы"]];
+  return title("Карта проекта", project.project.name, "", reportButton(project)) +
     `<div class="tabs">${tabs.map(([id, label]) => button(label, "map-tab", { small: true, attrs: `data-id="${id}" aria-pressed="${state.tab === id}"` })).join("")}
     <label class="search"><input type="search" aria-label="Поиск по карте" placeholder="Поиск по карте" id="map-filter" value="${esc(state.filter)}"></label></div>
     ${project.project.warnings.length && state.tab !== "modules" ? `<p class="notice">Некоторые исходники пропущены при разборе. Подробнее на вкладке «Модули и ресурсы».</p>` : ""}
@@ -273,6 +278,8 @@ function changeView() {
   const mapping = state.options.commandTargets.find((item) => item.id === plan.commandId);
   return titleHtml + `<div class="plan">
     ${directionControl()}
+    ${planHistory()}
+    ${assistantEditor(plan)}
     ${requirementsView(plan)}
     ${periodEditor(targetProject().project, plan)}
     ${actionEditor(targetProject().project, plan)}
@@ -326,10 +333,11 @@ function changeView() {
           <p class="prose">Перенос проверяет зависимости. Импорт и вызов отдельного модуля подключаются в исходниках проекта.</p>
         </div>
       </details>` : `<p class="entryline">Добавьте проект-образец для переноса функций и модулей.</p>`}
-      <details${plan.commandId ? " open" : ""}><summary>Замена команды</summary><div class="fields">
+      <details${plan.commandId ? " open" : ""}><summary>Ручная замена имени команды</summary><div class="fields">
         <label class="field">Вызов в целевом проекте<select id="command-from">${optionsFor(state.options.commandTargets.map((item) =>
           [item.id, `${item.call} → ${item.command} · ${item.path}:${item.line}`]), plan.commandId, "Выберите вызов")}</select></label>
-        <label class="field">Новая команда из проектов<select id="command-to">${optionsFor(state.options.commandNames.map((name) =>
+        ${mapping ? commandAdvice(targetProject().project.assistant[mapping.id],state.target) : ""}
+        <label class="field">Все имена из проектов · совместимость не подтверждена<select id="command-to">${optionsFor(state.options.commandNames.map((name) =>
           [name, name]), plan.commandValue, "Выберите команду")}</select></label>
         ${mapping ? `<label class="choice"><input type="checkbox" id="command-confirm"${plan.commandConfirmed ? " checked" : ""}>Я проверил, что устройство принимает новую команду с текущими аргументами</label>` : ""}
       </div></details>
@@ -378,7 +386,9 @@ function resetDerived() {
   state.directionSet = false;
   state.drafts = {};
   state.issueFilter = "";
-  state.tab = "flow";
+  state.tab = "wiring";
+  historyPlans.clear();
+  collectLibrary();
   state.filter = "";
   state.plan = freshPlan();
   state.options = { drivers: [], commandTargets: [], commandNames: [] };
@@ -481,6 +491,10 @@ async function loadOptions() {
 function buildPlan() {
   const plan = state.plan;
   const result = { comments: plan.comments, transfer: plan.selections };
+  if (plan.suggestion) {
+    result.suggestion = plan.suggestion;
+    result.preserve = true;
+  }
   if ((plan.model || plan.driver || plan.changeConnection) && !plan.device) throw new Error("Выберите устройство для правки.");
   if (plan.device && (plan.model || plan.driver || plan.changeConnection)) {
     const fields = plan.changeConnection ? Object.fromEntries(Object.entries(plan.fields).filter(([, value]) => value.trim())) : {};
@@ -491,6 +505,7 @@ function buildPlan() {
       throw new Error("Для замены команды выберите вызов, новую команду и подтвердите совместимость аргументов.");
     }
     result.commands = [{ id: plan.commandId, value: plan.commandValue }];
+    result.preserve = true;
   }
   buildLogic(plan, result);
   return result;
@@ -624,6 +639,7 @@ document.addEventListener("click", (event) => {
       break;
     case "map-tab":
       state.tab = id;
+      state.filter = "";
       render();
       $(`[data-action="map-tab"][data-id="${id}"]`)?.focus();
       break;
@@ -672,6 +688,7 @@ document.addEventListener("click", (event) => {
         if (JSON.stringify(plan) !== JSON.stringify(buildPlan()) || ids.primary !== targetProject()?.id ||
             ids.secondary !== donorProject()?.id) return;
         state.preview = result;
+        rememberPlan();
         render();
         $("#preview")?.scrollIntoView({ block: "nearest" });
       });
@@ -720,7 +737,7 @@ document.addEventListener("change", (event) => {
     case "plan-compatible": plan.compatible = input.checked; clearPreview(); break;
     case "plan-connection": plan.changeConnection = input.checked; clearPreview(); render(); break;
     case "plan-comments": plan.comments = input.checked; clearPreview(); break;
-    case "command-from": plan.commandId = input.value; plan.commandConfirmed = false; clearPreview(); render(); break;
+    case "command-from": plan.commandId = input.value; plan.commandValue = ""; plan.suggestion = null; plan.commandConfirmed = false; clearPreview(); render(); break;
     case "command-to": plan.commandValue = input.value; plan.commandConfirmed = false; clearPreview(); render(); break;
     case "command-confirm": plan.commandConfirmed = input.checked; clearPreview(); break;
     default:
@@ -744,4 +761,4 @@ document.addEventListener("change", (event) => {
 });
 
 render();
-if (["room", "studio", "atlas", "review"].includes(state.page)) void busy(() => loadDemo(false));
+if (["room", "studio", "atlas", "review", "map"].includes(state.page)) void busy(() => loadDemo(false));

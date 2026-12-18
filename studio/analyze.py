@@ -1,12 +1,13 @@
 """Статическая модель проекта и правила распознавания ControlScript."""
 
 import ast
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .project import decode_source
 from .inspection import inspect_project
+from .equipment import enrich, module_links, local_path
 
 
 INTERFACES = {
@@ -287,6 +288,18 @@ def triggers_of(node, module):
 
 
 def build_blocks(module, known_names):
+    subscriptions = defaultdict(list)
+    for item in module.tree.body:
+        if not isinstance(item, ast.Expr) or not isinstance(item.value, ast.Call):
+            continue
+        call = item.value
+        if (isinstance(call.func, ast.Attribute) and call.func.attr == "SubscribeStatus"
+                and len(call.args) == 3 and isinstance(call.args[2], ast.Name)
+                and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)):
+            receiver, command = dotted(call.func.value), call.args[0].value
+            subscriptions[call.args[2].id].append(dict(text=f"Статус «{command}» · {receiver}", key=command,
+                                                      line=call.lineno, receiver=receiver, status=command))
+
     def scan(name, body, node=None):
         values = binding_values(body, module.values)
         calls = sorted((item for item in scope_nodes(body) if isinstance(item, ast.Call)),
@@ -298,6 +311,8 @@ def build_blocks(module, known_names):
             if action["method"] in MOVABLE_METHODS and (action["line"], action["column"]) in standalone:
                 action["statement"] = f"{action['line']}:{action['column']}"
         triggers = triggers_of(node, module) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+        if isinstance(node, ast.FunctionDef) and node in module.tree.body:
+            triggers.extend(subscriptions.get(name, []))
         control = Counter()
         for item in scope_nodes(body):
             if isinstance(item, (ast.If, ast.Match)):
@@ -379,6 +394,11 @@ def scenarios(modules, blocks):
                     expand(child, bound, stack | {child["id"]}, steps)
                     if len(steps) > before:
                         continue
+            reference = resolve_alias(target[1], modules[target[0]].aliases)
+            prefix, _, symbol = reference.rpartition(".")
+            imported = local_path(modules, target[0], prefix) if prefix else None
+            if imported:
+                target = (imported, symbol)
             steps.append({**action, "path": path, "receiverPath": target[0], "receiver": target[1]})
 
     handlers = [block for block in blocks if block["triggers"]]
@@ -391,6 +411,8 @@ def scenarios(modules, blocks):
             steps.append({"text": " или ".join(trigger["text"] for trigger in block["triggers"]),
                           "path": block["path"], "line": block["triggers"][0]["line"], "method": "event",
                           "receiverPath": block["path"], "receiver": receivers.pop() if len(receivers) == 1 else ""})
+            if len(block["triggers"]) == 1:
+                steps[0]["status"] = block["triggers"][0].get("status")
         expand(block, {}, {block["id"]}, steps)
         result.append({"id": block["id"], "name": block["name"], "path": block["path"],
                        "steps": steps, "limited": len(steps) >= 300})
@@ -416,15 +438,19 @@ class Analysis:
             except (UnicodeError, ValueError, SyntaxError, LookupError, RecursionError) as error:
                 self.warnings.append({"path": path, "line": getattr(error, "lineno", None), "message": str(error)})
         self.devices = [device for module in self.modules.values() for device in find_devices(module)]
+        enrich(self)
         for module in self.modules.values():
             known_names = set(module.aliases) | {node.name for node in ast.walk(module.tree) if isinstance(node, DEFINITIONS)} | {"self"}
             build_blocks(module, known_names)
         self.blocks = [block for module in self.modules.values() for block in module.blocks]
         self.scenarios = scenarios(self.modules, self.blocks)
         self.issues, self.periods, self.period_nodes = inspect_project(self)
+        from .assistant import analyze_commands
+        self.assistant = analyze_commands(self)
 
     def view(self):
         modules = [{
+            "links": module_links(self.modules, module),
             "path": module.path, "lines": len(module.text.splitlines()),
             "imports": [{"name": source(node), "line": node.lineno} for node in module.imports],
             "blocks": len(module.blocks), "devices": sum(device.module is module for device in self.devices),
@@ -437,7 +463,7 @@ class Analysis:
             "entryPoints": [path for path in self.modules if PurePosixPath(path).name == "main.py"],
             "otherFiles": [path for path in self.files if not path.lower().endswith(".py")],
             "summary": self.summary(), "scenarios": self.scenarios,
-            "issues": self.issues, "periods": self.periods,
+            "issues": self.issues, "periods": self.periods, "assistant": self.assistant,
         }
 
     def summary(self):

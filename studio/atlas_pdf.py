@@ -201,6 +201,32 @@ class Book:
         self.text(text, gap=1, indent=29, keep=15)
         self.text(source, size=9, color=GREY, indent=29, gap=8)
 
+    def diagram(self, labels, keep=0, dashed=False):
+        """One vector row. The full values remain in the text directly below."""
+        self.ensure(48 + keep)
+        gap = 25
+        width = (WIDTH - gap * (len(labels) - 1)) / len(labels)
+        y = self.y - 20
+        for i, label in enumerate(labels):
+            x = MARGIN + (width + gap) * i
+            self.c.setStrokeColor(BLUE)
+            self.c.setLineWidth(.9)
+            if i:
+                if dashed:
+                    self.c.setDash(3, 2)
+                self.c.line(x - gap, y, x - 3, y)
+                self.c.setDash()
+                for off in (-3, 3):
+                    self.c.line(x - 6, y + off, x - 2, y)
+            self.c.setFillColor(HexColor("#edf1fd"))
+            self.c.roundRect(x, y - 16, width, 32, 3, stroke=0, fill=1)
+            parts = list(lines(label, "Bold", 9, width - 18))
+            if len(parts) > 2:
+                parts = [parts[0], parts[1] + "…"]
+            for j, part in enumerate(parts):
+                self.label(x + 7, y + (2 if len(parts) > 1 else -3) - j * 11, part, "Bold", 9, BLUE)
+        self.y -= 44
+
 
 def overview(book, view):
     book.page(0)
@@ -262,7 +288,11 @@ def scenarios(book, view, demo):
     for scenario in view["scenarios"]:
         name = scenario["name"]
         title = f"{DEMO_NAMES[name]}  ·  {name}" if demo and name in DEMO_NAMES else name
-        book.heading(title, 54)
+        book.heading(title, 104)
+        for first in range(0, len(scenario["steps"]), 3):
+            steps = scenario["steps"][first:first+3]
+            book.diagram([f"{first+i+1}. " + ("Событие" if step["method"] == "event" else step["text"])
+                          for i, step in enumerate(steps)], keep=53)
         for i, step in enumerate(scenario["steps"], 1):
             receiver = step["receiver"]
             book.step(i, step_description(step), f"{step['path']}:{step['line']}")
@@ -277,13 +307,32 @@ def devices(book, view, usage):
     book.page(2)
     if not view["devices"]:
         book.text("Устройства и подключения не распознаны.")
+    by_id = {d["id"]: d for d in view["devices"]}
     for device in view["devices"]:
-        book.heading(f"{device['name']}  ·  {device['kind']}", 68)
+        book.heading(f"{device['name']}  ·  {device['kind']}", min(270, 125 + 21 * len(device["fields"])))
+        fields = {f["name"]: f["value"] for f in device["fields"]}
+        parent = by_id.get(device.get("parentId"))
+        network = "Адрес" in fields or "Ethernet" in device["family"]
+        left = parent["name"] if parent else "Сеть" if network else fields.get("Контроллер", "Проект")
+        middle = " · ".join(fields[k] for k in ("Адрес", "Протокол", "Порт", "Номер") if k in fields)
+        book.diagram([left, middle or device["kind"], device["name"]], keep=44, dashed=network)
         book.note(f"{device['path']}:{device['line']}  ·  {device['driver']}")
+        if device.get("manualModel"):
+            book.text("Модель со слов пользователя  ·  " + device["manualModel"], "Bold")
         if device["model"] != "Не задано":
             book.text("Модель  ·  " + device["model"], "Bold")
         for field in device["fields"]:
             book.text(f"{field['name']}  ·  {field['value']}")
+        sources = {}
+        for key, origin in device["origins"].items():
+            if origin.get("config"):
+                sources.setdefault(origin["path"], []).append(key)
+            elif (origin["path"], origin["line"]) != (device["path"], device["line"]):
+                sources.setdefault(f"{origin['path']}:{origin['line']}", []).append(key)
+        for file, labels in sources.items():
+            book.note(f"Источник · {file}  ({', '.join(labels)})")
+        for key, reason in device["reasons"].items():
+            book.note(f"{key}  ·  {reason}")
         if device["dynamic"]:
             book.note("Часть параметров передаётся при запуске и может отсутствовать в описании.")
         mentions = usage.get((device["path"], device["name"]))
@@ -299,6 +348,8 @@ def modules(book, project, view):
         source = project.modules[module["path"]]
         book.heading(module["path"])
         book.note(f"Строк кода  ·  {module['lines']}      Блоков  ·  {module['blocks']}")
+        for link in module["links"]:
+            book.diagram([module["path"], f"Импорт · строка {link['line']}", link["path"]])
         book.text(ast.get_docstring(source.tree) or "")
         for item in module["imports"]:
             book.note(f"Импорт  ·  {item['line']}    {item['name']}")

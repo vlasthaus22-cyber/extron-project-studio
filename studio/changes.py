@@ -281,6 +281,8 @@ def edit_device(primary, donor, files, plan, edits, imports):
     path, code = device.module.path, device.module.text
     proposed = plan.get("model", "").strip()
     driver_id = plan.get("driver")
+    if driver_id and device.info.get("positionalModel"):
+        raise ProjectError("Модель передана по позиции. Перед сменой драйвера вручную сверьте сигнатуры конструкторов.")
     if driver_id:
         choice = next((choice for choice in suggestions(primary, donor, device.info["id"])
                        if driver_id == choice["id"]), None)
@@ -515,6 +517,17 @@ def hardware(project):
 def make_plan(primary, donor, plan):
     files = primary.files.copy()
     edits, imports, append = {}, {}, {}
+    if plan.get("suggestion"):
+        choice = plan["suggestion"]
+        record = primary.assistant.get(choice["id"])
+        index = choice["index"]
+        if not record or type(index) is not int or not 0 <= index < len(record["options"]):
+            raise ProjectError("Выбранная рекомендация недоступна.")
+        path = record["path"]
+        module = primary.modules[path]
+        call = next(n for n in ast.walk(module.tree) if isinstance(n, ast.Call)
+                    and f"{path}:{n.lineno}:{n.col_offset}" == record["id"])
+        edits[path] = [(*span(module.text, call), record["options"][index]["after"])]
     if plan.get("periods"):
         adjust_periods(primary, plan["periods"], edits)
     if plan.get("actions"):
@@ -581,7 +594,7 @@ def make_plan(primary, donor, plan):
     if not any(primary.files.get(path) != data for path, data in files.items()):
         raise ProjectError("Выберите хотя бы одно изменение.")
     collect_files(files.items())
-    if plan.get("preserve") or plan.get("actions"):
+    if plan.get("preserve") or plan.get("actions") or plan.get("suggestion"):
         updated = Analysis(primary.name, files)
         if hardware(primary) != hardware(updated):
             raise ProjectError("Правка меняет объявления оборудования или подключения. Выберите перенос отдельных команд на существующие устройства.")

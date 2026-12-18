@@ -6,6 +6,7 @@ const visual = { device: "", scenario: 0, step: 0 };
 const atlas = { chapter: "scenarios", row: 0 };
 
 function resetVisuals() {
+  resetMap();
   Object.assign(visual, { device: "", scenario: 0, step: 0 });
   atlas.chapter = "scenarios";
   atlas.row = 0;
@@ -88,7 +89,10 @@ function relatedScenario(project, device) {
 }
 
 function deviceDetails(device, side) {
-  return `<dl class="spec">${device.fields.map((field) => `<div><dt>${esc(field.name)}</dt><dd>${esc(field.value)}</dd></div>`).join("")}
+  return `<dl class="spec">
+    ${device.manualModel ? `<div><dt>Уточнение</dt><dd>${esc(device.manualModel)} · вручную</dd></div>` : ""}
+    ${device.model !== "Не задано" || !panelControls.has(device.family) ? `<div><dt>Модель в проекте</dt><dd>${esc(device.model)}${fieldOrigin(device,"Модель",side)}</dd></div>` : ""}
+    ${device.fields.map((field) => `<div><dt>${esc(field.name)}</dt><dd>${esc(field.value)}${fieldOrigin(device,field.name,side)}</dd></div>`).join("")}
     <div><dt>Источник</dt><dd>${sourceLink(side, device.path, device.line)}</dd></div></dl>`;
 }
 
@@ -115,7 +119,7 @@ function roomView() {
     .join("");
   const scenario = selected && relatedScenario(project, selected);
   const action = scenario?.steps.find((step) => stepMatches(step, selected));
-  const title = selected?.model && selected.model !== "Не задано" ? selected.model : selected?.kind;
+  const title = selected && deviceTitle(selected);
   const editable = selected && !panelControls.has(selected.family);
   return `<div class="room visual">
     <div class="stage">
@@ -123,7 +127,7 @@ function roomView() {
       <div class="maptitle"><h1 title="${esc(project.name)}">${esc(project.name.replace(/ · демо$/, ""))}</h1>
       <p>${loaded.demo ? "Демопроект" : slotLabel(state.side)} · Условная расстановка</p></div>
       ${pins}
-      <div class="mapbottom"><a href="#map">Карта проекта ↗</a><span>Модулей · ${project.modules.length} &nbsp; Обработчиков · ${project.eventCount}</span></div>
+      <div class="mapbottom"><a href="#map" data-wiring>Карта проекта ↗</a><span>Модулей · ${project.modules.length} &nbsp; Обработчиков · ${project.eventCount}</span></div>
     </div>
     <aside class="inspector">
       ${
@@ -141,6 +145,7 @@ function roomView() {
         </label>
       </div>
       ${deviceDetails(selected, state.side)}
+      <a class="alt" href="#map" data-wiring>На схеме подключений →</a>
       ${action ? `<div><h3>${esc(scenarioName(scenario))}</h3><p>${esc(actionDescription(action))}</p></div>` : ""}
       ${editable ? `<button class="primary" data-action="edit-device" data-id="${esc(selected.id)}">${active === 2 && display ? "Заменить экран" : "Изменить подключение"} <span class="arr">↗</span></button>` : ""}
       `
@@ -327,8 +332,7 @@ function moduleDetails(project, module) {
 
 function atlasEntry(project, item, index) {
   if (atlas.chapter === "devices") {
-    return `${item.model !== "Не задано" ? `<p>Модель · ${esc(item.model)}</p>` : ""}
-      ${deviceDetails(item, state.side)}
+    return `${deviceDetails(item, state.side)}
       <a href="#room" data-atlas-device="${esc(item.id)}">Показать на макете ↗</a>`;
   }
   if (atlas.chapter === "modules") return moduleDetails(project, item);
@@ -447,7 +451,7 @@ function openDocumentation(device) {
     device || (state.page === "room" && roomData(project).selected) || (atlas.chapter === "devices" && entry);
   const contextual = selected
     ? `<section><p class="eyebrow">Выбранное устройство</p><h3>${esc(selected.name)} · ${esc(selected.kind)}</h3>
-      <p>Модель · ${esc(selected.model)}</p>${deviceDetails(selected, state.side)}${deviceUsage(project, selected)}</section>`
+      ${deviceDetails(selected, state.side)}${deviceUsage(project, selected)}</section>`
     : scenario
       ? `<section><p class="eyebrow">Текущий сценарий</p><h3>${esc(scenarioName(scenario))}</h3>
       ${scenarioDetails(scenario, state.side, state.page === "studio" ? visual.step : -1)}</section>`
@@ -476,7 +480,7 @@ function openDocumentation(device) {
         project.devices
           .map(
             (item) => `<details><summary>${esc(item.name)} · ${esc(item.kind)}</summary>
-        <p>Модель · ${esc(item.model)}</p>${deviceDetails(item, state.side)}</details>`,
+        ${deviceDetails(item, state.side)}</details>`,
           )
           .join("") || "<p>Устройства не распознаны.</p>"
       }

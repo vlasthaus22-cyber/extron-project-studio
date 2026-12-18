@@ -29,6 +29,8 @@ ASSETS = {
     "/views.css": ("views.css", "text/css; charset=utf-8"),
     "/review.js": ("review.js", "text/javascript; charset=utf-8"),
     "/review.css": ("review.css", "text/css; charset=utf-8"),
+    "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+    "/map.css": ("map.css", "text/css; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 PROJECTS = OrderedDict()
@@ -76,7 +78,8 @@ def report(project):
              "", "## Устройства и подключения", ""]
     for device in view["devices"]:
         details = "; ".join(f"{field['name']}: {field['value']}" for field in device["fields"])
-        lines.append(f"- **{device['name']}** — {device['kind']}, модель: {device['model']}. "
+        model = device["model"] + (f" (уточнение пользователя: {device['manualModel']})" if device.get("manualModel") else "")
+        lines.append(f"- **{device['name']}** — {device['kind']}, модель: {model}. "
                      f"{details}. `{device['path']}:{device['line']}`.")
     if project.scenarios:
         lines.extend(["", "## Сценарии", "", "Действия перечислены по коду. Условия и циклы влияют на выполнение.", ""])
@@ -111,7 +114,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.5"
+    server_version = "ExtronStudio/0.6"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -206,6 +209,15 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"id": register(project), "project": project.view()})
             return
         data = json.loads(self.body(256 * 1024) or b"{}")
+        if action == "/api/annotate":
+            project = load_project(data.get("id"))
+            device = next((d.info for d in project.devices if d.info["id"] == data.get("device")), None)
+            model = data.get("model")
+            if device is None or not isinstance(model, str) or len(model) > 160 or not all(c.isprintable() for c in model):
+                raise ProjectError("Проверьте устройство и название модели.")
+            device["manualModel"] = model.strip()
+            self.json({"model": device["manualModel"]})
+            return
         if action == "/api/atlas":
             project = load_project(data.get("id"))
             try:

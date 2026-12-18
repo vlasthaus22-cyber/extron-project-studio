@@ -1,0 +1,4 @@
+{
+  "Room processor": {"model": "Demo Control 350", "ip": "192.0.2.2", "label": "Процессор зала"},
+  "Room panel": {"model": "Demo Touch 10", "ip": "192.0.2.21", "label": "Сенсорная панель"}
+}

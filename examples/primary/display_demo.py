@@ -14,3 +14,9 @@ class EthernetClass(EthernetClientInterface):
 
     def Update(self, command, qualifier=None):
         """Демонстрационный запрос статуса."""
+
+    def UpdatePower(self, value=None, qualifier=None):
+        """Пример опроса питания экрана."""
+
+    def UpdateInput(self, value=None, qualifier=None):
+        """Пример запроса активного видеовхода."""
