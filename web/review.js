@@ -9,6 +9,7 @@ const issueLabels = { error: "Ошибка", spam: "Возможный спам"
 function setTarget(side) {
   if (!state[side]) return;
   if (state.target !== side) {
+    state.alignment = null;
     state.drafts[state.target] = state.plan;
     state.plan = state.drafts[side] || freshPlan();
     state.target = side;
@@ -350,6 +351,7 @@ document.addEventListener("click", (event) => {
   if (targetSide) {
     setTarget(targetSide);
     render();
+    if (state.page === "compare") void loadAlignment();
     if (state.page === "change") void loadOptions();
   }
   if (reviewSide) {

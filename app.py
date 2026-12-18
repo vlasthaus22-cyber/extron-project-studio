@@ -19,6 +19,7 @@ from studio.analyze import Analysis, compare
 from studio.changes import action_catalog, command_options, make_plan, pack, parse_request, suggestions
 from studio.project import MAX_UPLOAD, ProjectError, collect_files, decode_source, read_archive
 from studio.repairs import repair
+from studio.alignment import align, proposals
 
 
 ROOT = Path(__file__).resolve().parent
@@ -29,6 +30,7 @@ ASSETS = {
     "/views.js": ("views.js", "text/javascript; charset=utf-8"),
     "/views.css": ("views.css", "text/css; charset=utf-8"),
     "/review.js": ("review.js", "text/javascript; charset=utf-8"),
+    "/alignment.js": ("alignment.js", "text/javascript; charset=utf-8"),
     "/repair.js": ("repair.js", "text/javascript; charset=utf-8"),
     "/review.css": ("review.css", "text/css; charset=utf-8"),
     "/map.js": ("map.js", "text/javascript; charset=utf-8"),
@@ -117,7 +119,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.7"
+    server_version = "ExtronStudio/0.8"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -212,9 +214,18 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"id": register(project), "project": project.view()})
             return
         data = json.loads(self.body(256 * 1024) or b"{}")
-        if action == "/api/repair":
+        if action in {"/api/repair", "/api/alignment", "/api/align"}:
             project = load_project(data.get("id"))
-            updated, report = repair(project, data)
+            if action == "/api/repair":
+                updated, report = repair(project, data)
+            else:
+                donor = load_project(data.get("reference"))
+                if donor is project:
+                    raise ProjectError("Выберите два разных проекта.")
+                if action == "/api/alignment":
+                    self.json(proposals(project, donor, data))
+                    return
+                updated, report = align(project, donor, data)
             if updated:
                 updated.is_repaired = True
                 report["copy"] = {"id": register(updated), "project": updated.view()}

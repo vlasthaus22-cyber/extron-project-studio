@@ -19,6 +19,8 @@ function repairPanel(loaded) {
         : ""
     }
     <div class="repair-heading"><h2>Автоисправление</h2><span>Доступно · ${count} из ${loaded.project.issues.length}</span></div>
+    <div class="repair-bar example-entry"><span>Нужны функции из другого проекта?</span>
+      ${button("Сделать по образцу", "alignment-start", { small:true, icon:"diff" })}</div>
     <form id="repair-form">
       <label class="field">Что происходит?
         <input id="problem" maxlength="1000" autocomplete="off" placeholder="Например, у меня в проекте идёт спам" value="${esc(text)}">
@@ -43,8 +45,10 @@ function repairReport(report) {
   return `<div id="repair-result" role="region" aria-label="Результат автоисправления">
     <div class="repair-heading"><h3>${result ? "Исправленная копия готова" : report.matched ? "Нужна ручная проверка" : "По запросу совпадений нет"}</h3>
       <span>${esc(report.scope)}</span></div>
-    <p class="prose">По запросу найдено · ${report.matched} &nbsp; Выполнено правок · ${report.applied.length} &nbsp; ${result ? `Замечаний в исходнике · ${report.before} &nbsp; В копии · ${report.after}` : `Всего замечаний · ${report.before}`}</p>
+    <p class="prose">${report.gaps ? "Совпадает действий после переноса" : "По запросу найдено"} · ${report.matched} &nbsp; Выполнено правок · ${report.applied.length} &nbsp; ${result ? `Замечаний в исходнике · ${report.before} &nbsp; В копии · ${report.after}` : `Всего замечаний · ${report.before}`}</p>
     ${report.applied.map((item) => line(item, item.action)).join("")}
+    ${report.gaps ? (report.gaps.length ? `<details open><summary>Осталось по образцу · ${report.gaps.length}</summary>
+      ${report.gaps.map(gap=>`<p class="prose">${esc(gap)}</p>`).join("")}</details>` : '<p class="prose">Все сопоставленные действия образца найдены в копии. Дополнительные действия проекта сохранены.</p>') : ""}
     ${report.skipped.length ? `<h4>Оставлено для проверки</h4>${report.skipped.map((item) => line(item, item.reason)).join("")}` : ""}
     ${
       result
@@ -112,7 +116,7 @@ function switchCopy(loaded, undo) {
   if (
     (historyPlans.size ||
       JSON.stringify(state.plan) !== JSON.stringify(freshPlan()) ||
-      Object.keys(state.drafts).length) &&
+      Object.values(state.drafts).some((draft) => JSON.stringify(draft) !== JSON.stringify(freshPlan()))) &&
     !window.confirm("При смене проекта сбросятся черновики и история планов правок. Продолжить?")
   )
     return;

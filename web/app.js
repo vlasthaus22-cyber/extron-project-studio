@@ -248,7 +248,7 @@ function compareView() {
     ${state.directionSet && side === otherSide(state.target) && item.kind === "Модуль" && !item.locations[0].path.endsWith("main.py") ?
       button("Выбрать модуль для переноса", "transfer-module", { style: "button-text", small: true, attrs: `data-id="${esc(item.locations[0].path)}"` }) : ""}</div>`;
   const columns = [["first", "primary", "Только в основном"], ["second", "secondary", "Только во втором"]];
-  return heading + directionControl() + `<div class="tabs">
+  return heading + directionControl() + alignmentPanel() + `<div class="tabs">
     ${button(`Различия · ${match.first.length + match.second.length}`, "compare-tab", { small: true, attrs: `data-id="differences" aria-pressed="${state.compareTab === "differences"}"` })}
     ${button(`Совпадения · ${match.common.length}`, "compare-tab", { small: true, attrs: `data-id="common" aria-pressed="${state.compareTab === "common"}"` })}
     ${state.directionSet ? button("Перенести логику", "open-change", { small: true, icon: "arrow", style: "button-primary" }) : ""}</div>
@@ -397,6 +397,7 @@ function resetDerived() {
   state.plan = freshPlan();
   state.options = { drivers: [], commandTargets: [], commandNames: [] };
   state.comparison = null;
+  state.alignment = null;
   state.compareTab = "differences";
   state.preview = null;
 }
