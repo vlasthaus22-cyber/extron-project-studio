@@ -20,6 +20,7 @@ from studio.changes import action_catalog, command_options, make_plan, pack, par
 from studio.project import MAX_UPLOAD, ProjectError, collect_files, decode_source, read_archive
 from studio.repairs import repair
 from studio.alignment import align, proposals
+from studio.bench import simulate
 
 
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +31,8 @@ ASSETS = {
     "/views.js": ("views.js", "text/javascript; charset=utf-8"),
     "/views.css": ("views.css", "text/css; charset=utf-8"),
     "/review.js": ("review.js", "text/javascript; charset=utf-8"),
+    "/bench.js": ("bench.js", "text/javascript; charset=utf-8"),
+    "/bench.css": ("bench.css", "text/css; charset=utf-8"),
     "/alignment.js": ("alignment.js", "text/javascript; charset=utf-8"),
     "/repair.js": ("repair.js", "text/javascript; charset=utf-8"),
     "/review.css": ("review.css", "text/css; charset=utf-8"),
@@ -119,7 +122,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.9"
+    server_version = "ExtronStudio/0.10"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -214,6 +217,10 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"id": register(project), "project": project.view()})
             return
         data = json.loads(self.body(256 * 1024) or b"{}")
+        if action == "/api/bench":
+            project = load_project(data.get("id"))
+            self.json(simulate(project, data.get("actions", [])))
+            return
         if action in {"/api/repair", "/api/alignment", "/api/align"}:
             project = load_project(data.get("id"))
             if action == "/api/repair":

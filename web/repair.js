@@ -63,7 +63,7 @@ function repairReport(report) {
         : ""
     }
     <div class="button-group">
-      ${result ? button("Скачать исправленный ZIP", "repair-download", { style: "button-primary", icon: "download" }) + button("Открыть копию", "repair-open") : ""}
+      ${result ? button("Скачать исправленный ZIP", "repair-download", { style: "button-primary", icon: "download" }) + button("Проверить на стенде", "bench-copy", {icon:"bolt"}) + button("Открыть копию", "repair-open") : ""}
       ${button("Закрыть результат", "repair-dismiss", { style: "button-text" })}
     </div></div>`;
 }
@@ -131,6 +131,7 @@ function switchCopy(loaded, undo) {
   resetDerived();
   state.target = state.side;
   render();
+  if (state.page === 'bench') void loadBench();
   window.scrollTo(0, 0);
 }
 
@@ -154,6 +155,12 @@ document.addEventListener("click", (event) => {
     dismissResult(loaded);
     $("#problem").value = loaded.problem = preset;
     $("#problem").focus();
+  }
+  if (action === "bench-copy" && loaded?.report?.copy) {
+    const next = loaded.report.copy;
+    switchCopy(loaded, false);
+    if (current() === next) changePage("bench");
+    return;
   }
   if (action === "repair-one") runRepair(Number(issue));
   if (action === "repair-dismiss") dismissResult(loaded);

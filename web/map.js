@@ -194,7 +194,8 @@ function commandMap(p, match) {
       )
       .join("")}</div>
     ${s.limited ? "<small>Первые 300 шагов</small>" : ""}
-    ${jump(graph.simulation ? "Завершить проверку" : "Проверить без оборудования →", "sim", "")}
+    ${jump("Открыть на стенде →", "bench-route", i)}
+    ${jump(graph.simulation ? "Завершить проверку" : "Разобрать по шагам →", "sim", "")}
     ${jump("В Режиссёрскую ↗", "play-route", i, `data-index="${n}"`)}`;
   const detail = `<div class="mini">Шаг ${n + 1} из ${s.steps.length}</div><h2>${esc(actionTitle(step))}</h2>
     <p>${esc(actionDescription(step))}</p>${sourceLink(state.side, step.path, step.line)}

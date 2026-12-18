@@ -26,6 +26,7 @@ const nav = {
   atlas: ["Атлас", "book"],
   overview: ["Проекты", "folder"],
   map: ["Карта проекта", "module"],
+  bench: ["Стенд", "bolt"],
   review: ["Диагностика", "code"],
   compare: ["Сравнение", "diff"],
   change: ["Правки", "edit"],
@@ -101,6 +102,7 @@ function changePage(page) {
   location.hash = page;
   notify();
   render();
+  if (page === "bench") void loadBench();
   if (page === "compare") void loadComparison();
   if (page === "change") void loadOptions();
 }
@@ -379,7 +381,7 @@ function render() {
   stopPlayback();
   chrome();
   const views = { room: roomView, studio: studioView, atlas: atlasView, overview, map: mapView,
-    review: reviewView, compare: compareView, change: changeView };
+    bench: benchView, review: reviewView, compare: compareView, change: changeView };
   $("#view").innerHTML = views[state.page]();
   paintView();
 }
@@ -577,6 +579,7 @@ async function loadDemo(explicit) {
     notify();
     render();
     if (state.page === "compare") await loadComparison();
+    if (state.page === "bench") await loadBench();
   }
 }
 
@@ -767,4 +770,4 @@ document.addEventListener("change", (event) => {
 });
 
 render();
-if (["room", "studio", "atlas", "review", "map", "compare"].includes(state.page)) void busy(() => loadDemo(false));
+if (["room", "studio", "atlas", "review", "map", "compare", "bench"].includes(state.page)) void busy(() => loadDemo(false));
