@@ -58,6 +58,18 @@ def argument(call, index, *names):
     return next((k.value for k in call.keywords if k.arg and k.arg.lower() in names), None)
 
 
+def missing_comparison(test):
+    """Recognize the Python pitfall 'value == "On" or "Active"'."""
+    if not (isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or) and len(test.values) == 2):
+        return False
+    first, other = test.values
+    return (isinstance(first, ast.Compare) and isinstance(first.left, ast.Name)
+            and len(first.ops) == 1 and isinstance(first.ops[0], ast.Eq)
+            and all(isinstance(n, ast.Constant) and type(n.value) is str and 0 < len(n.value) <= 80
+                    for n in (first.comparators[0], other))
+            and first.comparators[0].value != other.value)
+
+
 def inspect_project(project):
     issues, periods, nodes = [], [], {}
     project.repair_nodes = {}
@@ -129,6 +141,11 @@ def inspect_project(project):
                 decorators.update((dec, node) for dec in node.decorator_list)
 
         for node in ast.walk(module.tree):
+            if isinstance(node, ast.If) and missing_comparison(node.test):
+                first, other = node.test.values
+                add("error", path, node.lineno, "В условии пропущено сравнение",
+                    f"После or стоит непустая строка {other.value!r}. Она даёт истину при любом значении {first.left.id}.",
+                    rule="condition", candidate=node)
             for _, statements in ast.iter_fields(node):
                 if not isinstance(statements, list):
                     continue

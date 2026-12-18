@@ -147,7 +147,7 @@ class Rules:
             target = self.expr(path, node.func.value, env)
             self.site = path, node.lineno
             if isinstance(target, Ref):
-                return self.operation(target, node.func.attr, args, kwargs)
+                return self.operation(target, node.func.attr, args, kwargs, node)
             if isinstance(target, dict) and node.func.attr == "get" and len(args) in (1, 2):
                 return target.get(*args)
             if type(target) is str and node.func.attr in {"lower", "upper", "strip"} and not args:
@@ -214,6 +214,7 @@ class Rules:
                 env[stmt.target.id] = arithmetic(stmt.op, env[stmt.target.id], read(stmt.value))
             elif isinstance(stmt, ast.If):
                 yes = bool(read(stmt.test))
+                self.branch(stmt, env)
                 self.record("branch", "Условие выполнено" if yes else "Условие не выполнено", (path, stmt.lineno))
                 self.block(path, stmt.body if yes else stmt.orelse, env)
             elif isinstance(stmt, (ast.For, ast.While)):

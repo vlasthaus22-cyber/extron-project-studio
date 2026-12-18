@@ -205,7 +205,7 @@ function benchTraffic(d) {
 function benchFindings(s) {
   const d = s.data;
   const risks = current().project.issues.filter((i) => i.kind === "spam");
-  return `<section class="bench-section">
+  return `<section class="bench-section" id="bench-details">
     <h2>Возможный спам <small>В прогоне · ${d.alerts.length}</small></h2>
     ${benchTraffic(d)}
     ${
@@ -245,19 +245,104 @@ function benchReadings(s) {
   </section>`;
 }
 
-function benchBaseline(s) {
+function benchDiagnosis(s) {
+  const d = s.data;
+  if (!s.actions.length) return "";
+  const fixes = d.findings.filter((x) => x.fix);
+  const items = [...fixes, ...d.findings.filter((x) => !x.fix)];
+  const row = (x) => `<article class="bench-finding">
+    <div><strong>${esc(x.title)}</strong> <small>${benchTime(x.time)} · × ${x.count}</small>
+      <p class="prose">${esc(x.detail)} ${x.origin ? benchLink(x.origin) + " → " : ""}${benchLink(x)}</p>
+      <p class="prose"><b>${x.fix ? "Предложение" : "Проверить вручную"}</b> · ${esc(x.fix || x.advice)}</p></div>
+    ${x.fix ? `<form data-bfix="${x.issue}">
+      ${x.rule === "period" ? `<label>Период опроса, с
+      <input type="number" name="seconds" value="${Math.max(1, Math.min(10, Math.floor(d.time)))}" min="1" max="86400" step="any" required></label>` : ""}
+      <button class="button button-primary">Исправить и повторить тест</button></form>` : ""}
+    </article>`;
+  return `<section class="bench-section bench-check" aria-label="Разбор прогона">
+    <h2>Разбор прогона <small>Замечаний · ${items.length} &nbsp; Можно исправить · ${fixes.length}</small></h2>
+    ${items.slice(0, 3).map(row).join("")}
+    ${items.length > 3 ? `<details><summary>Ещё замечаний · ${items.length - 3}</summary>${items.slice(3).map(row).join("")}</details>` : ""}
+    ${!items.length ? '<p class="prose">В проверенных событиях нет совпадений с правилами исправления.</p>' : ""}
+    ${d.alerts.length || d.warnings.length ? `<p class="prose">Сигналов о повторах · ${d.alerts.length}. Пропусков модели · ${d.warnings.length}.
+      <button data-bdetails>Подробнее ↓</button></p>` : ""}
+    ${fixes.length ? '<small>Изменится только выбранное место в копии. Студия автоматически повторит все шаги прогона.</small>' : ""}
+    </section>`;
+}
+
+async function fixAndReplay(form) {
+  const loaded = current(), s = loaded?.bench;
+  if (!s?.data || s.loading || state.busy) return;
+  const trigger = form.querySelector("button");
+  const seconds = form.elements.namedItem("seconds")?.valueAsNumber;
+  const actions = s.actions;
+  await busy(async () => {
+    trigger.disabled = true;
+    trigger.textContent = "Проверяем копию…";
+    notify();
+    try {
+      const report = await api("bench-repair", { id: loaded.id, actions, issue: Number(form.dataset.bfix), seconds });
+      if (![state.primary, state.secondary].includes(loaded) || actions !== s.actions) {
+        release([report.copy.id]);
+        return;
+      }
+      dismissResult(loaded);
+      loaded.report = report;
+      Object.assign(report.copy, {
+        demo: loaded.demo, explicit: true,
+        bench: { ...s, actions, data: report.replay, baseline: null, filter: "all" },
+      });
+      if (current() === loaded && state.page === "bench") {
+        render();
+        $("#bench-replay").focus();
+        $("#bench-replay").scrollIntoView({ block: "nearest" });
+      }
+    } finally {
+      trigger.disabled = false;
+      trigger.textContent = "Исправить и повторить тест";
+    }
+  });
+}
+
+function benchReplay(s) {
+  const report = current().report;
+  if (!report?.replay || s.actions !== report.copy.bench.actions) return "";
+  const d = report.replay, old = s.data;
+  const change = report.applied[0];
+  return `<section class="bench-section bench-replay" id="bench-replay" tabindex="-1">
+    <h2>Повторный тест копии <small>Шагов · ${s.actions.length} &nbsp; ${benchTime(d.time)}</small></h2>
+    <p class="prose"><b>${esc(change.action)}</b> ${benchLink(change)}</p>
+    <p class="prose">Выбранное замечание устранено. Входные события, команды Set и распознанные подключения сохранены.
+      ${report.indicator ? `Индикация · <b>${esc(report.indicator.before)} → ${esc(report.indicator.after)}</b>. Исправлено событий · ${report.indicator.count}.` : "Итоговая индикация совпадает."}</p>
+    ${benchBaseline({data: d, baseline: old, actions: s.actions}, true)}
+    ${d.findings.length ? `<details open><summary>В копии осталось · ${d.findings.length}</summary>
+      ${d.findings.map(x => `<p class="prose">${esc(x.title)} · ${esc(x.path)}:${x.line} · ${esc(x.fix || x.advice)}</p>`).join("")}</details>` : ""}
+    ${d.alerts.length || d.warnings.length ? `<details open><summary>Проверить в копии</summary>
+      ${[...d.alerts, ...d.warnings].map(x => `<p class="prose">${esc(x.text || x.label + " · " + x.reason)} ${esc(x.path)}:${x.line}</p>`).join("")}</details>` : ""}
+    <details><summary>Изменения в коде</summary>${diffMarkup(report.files)}</details>
+    <div class="button-group">
+      ${button("Открыть проверенную копию", "bench-copy", {style: "button-primary"})}
+      ${button("Скачать ZIP", "repair-download", {icon: "download"})}
+      ${button("Отменить правку", "bench-discard", {style: "button-text"})}
+    </div>
+    <p class="prose">Ниже открыт проект до правки. Для следующего исправления в копии откройте её на стенде.</p>
+  </section>`;
+}
+
+function benchBaseline(s, replay = false) {
   const d = s.data,
     old = s.baseline;
   if (!old) return "";
-  const count = (r, k) => (k === "alerts" ? r.alerts.length : r.counts[k] || 0);
+  const count = (r, k) => (k === "alerts" || k === "findings" ? r[k].length : r.counts[k] || 0);
   const signals = new Map([...old.signals, ...d.signals].map((x) => [benchKey(x), x]));
   const readings = (r, k) => {
     const x = r.signals.find((item) => benchKey(item) === k);
     if (!x) return "нет";
     return `${x.updates} / ${x.replies} · ${x.known ? (x.value ?? "None") : "нет ответа"}`;
   };
-  return `<section class="bench-section"><h2>Сравнение прогонов · оригинал → копия</h2>
+  return `<section class="bench-section"><h2>${replay ? "До правки → после" : "Сравнение прогонов · оригинал → копия"}</h2>
    <div class="bench-summary">${Object.entries({
+     findings: "Замечания",
      request: "Команды",
      timer: "Таймеры",
      subscription: "Вызовы подписок",
@@ -266,9 +351,9 @@ function benchBaseline(s) {
    })
      .map(([k, label]) => `<div>${label}<b>${count(old, k)} → ${count(d, k)}</b></div>`)
      .join("")}</div>
-   <details><summary>Опросы, ответы и последний статус по устройствам</summary>
+   <details ${replay && signals.size <= 5 ? "open" : ""}><summary>Опросы, ответы и последний статус по устройствам</summary>
    ${[...signals].map(([key, x]) => `<p class="prose"><b>${esc(benchTitle(d, x))}</b> · ${esc(readings(old, key))} → ${esc(readings(d, key))}</p>`).join("")}</details>
-   <p class="prose">${s.actions.some((x) => x.type === "test") ? "В минутном прогоне каждый проект использует свои доступные события. " : ""}Длительность · ${benchNumber(old.time)} с и ${benchNumber(d.time)} с. ${old.limited || d.limited || old.warnings.length || d.warnings.length ? "Часть событий не удалось проверить." : ""}</p>
+   <p class="prose">${!replay && s.actions.some((x) => x.type === "test") ? "В минутном прогоне каждый проект использует свои доступные события. " : ""}Длительность · ${benchNumber(old.time)} с и ${benchNumber(d.time)} с. ${old.limited || d.limited || old.warnings.length || d.warnings.length ? "Часть событий не удалось проверить." : ""}</p>
    </section>`;
 }
 
@@ -290,7 +375,7 @@ function benchView() {
           .join("")
       : "") +
       (loaded.original
-        ? button("Скачать копию", "repair-current", { small: true, icon: "download" }) +
+        ? button(loaded.report?.replay ? "Скачать до правки" : "Скачать копию", "repair-current", { small: true, icon: "download" }) +
           button("Вернуть оригинал", "repair-undo", { small: true })
         : ""),
   );
@@ -316,6 +401,7 @@ function benchView() {
     <div class="bench-guide"><p>Минутный прогон проверяет события кнопок, подаёт пробные On и Off для питания и отключения звука или видео и продвигает часы на 60 с. Связи с оборудованием нет.</p>
     ${loaded.original ? button("Сравнить с оригиналом", "bench-compare", { small: true, attrs: session.actions.length ? "" : "disabled" }) : ""}</div>
     ${d.limited ? '<p class="notice">Достигнут предел проверки. Вернитесь на шаг назад или сбросьте стенд.</p>' : ""}
+    ${benchReplay(session) || benchDiagnosis(session)}
     ${benchBaseline(session)}
     <div class="bench-grid">
     <div>${benchEvents(session)}${benchResponses(session)}</div>
@@ -373,6 +459,11 @@ document.addEventListener("click", (event) => {
   }
   const s = current()?.bench;
   if (!s?.data || s.loading) return;
+  if ("bdetails" in t) $("#bench-details")?.scrollIntoView();
+  if (t.action === "bench-discard") {
+    dismissResult(current());
+    render();
+  }
   if (t.action === "bench-compare") void loadBench(s.actions, true);
   if (t.bpress != null) benchPush({ type: "button", id: s.data.buttons[t.bpress].id });
   if (t.badvance != null) benchPush({ type: "advance", seconds: Number(t.badvance) });
@@ -409,6 +500,11 @@ document.addEventListener("change", (event) => {
   }
 });
 document.addEventListener("submit", (event) => {
+  if (event.target.matches("form[data-bfix]")) {
+    event.preventDefault();
+    void fixAndReplay(event.target);
+    return;
+  }
   if (event.target.id === "bench-forward") {
     event.preventDefault();
     benchPush({ type: "advance", seconds: $("#bench-seconds").valueAsNumber });

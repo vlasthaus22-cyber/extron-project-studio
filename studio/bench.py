@@ -5,8 +5,10 @@ from collections import Counter, deque
 
 from .alignment import Index
 from .analyze import EVENTS, dotted, target_assign, resolve_alias
+from .bench_review import RunReview, verify_replay
 from .inspection import argument, method
 from .project import ProjectError
+from .repairs import repair
 from .transfer_logic import startup_subscriptions
 from .virtual import Limit, Ref, Rules, Unsupported, compact, scalar
 
@@ -50,6 +52,7 @@ def literal(node):
 class Bench(Rules):
     def __init__(self, project):
         self.project = project
+        self.review = RunReview(project)
         self.index = Index(project)
         self.stack, self.site, self.budget = [], ("", 1), 100_000
         self.time = self.tick = self.action = 0
@@ -156,7 +159,7 @@ class Bench(Rules):
                     if not handler:
                         raise Unsupported("Не найден обработчик подписки.")
                     signal = self.signal(ref, parameter(first), parameter(argument(node, 1, "qualifier")))
-                    self.subscriptions.append((signal, path, node.lineno, handler))
+                    self.subscriptions.append((signal, path, node, handler))
                 except Unsupported as exc:
                     self.warn(str(exc), (path, node.lineno))
             elif isinstance(ref, Ref):
@@ -183,7 +186,7 @@ class Bench(Rules):
                 continue
             uid = f"timer:{path}:{name}:{p['line']}"
             delay = round(interval * MICRO)
-            self.timers[uid] = dict(id=uid, path=path, line=p["line"], name=name, family=p["family"],
+            self.timers[uid] = dict(id=uid, path=path, line=p["line"], name=name, family=p["family"], period=p["id"],
                                     interval=interval, delay=delay, due=delay, count=0, fn=fn, rest=None)
             alias = top[id(node)]
             if alias:
@@ -252,16 +255,21 @@ class Bench(Rules):
             return
         self.active.add(signal)
         try:
-            for (dev, name, channel_id), path, line, fn in self.subscriptions:
+            for (dev, name, channel_id), path, node, fn in self.subscriptions:
                 if (dev, name) != (device, command) or (channel_id and ch != channel_id):
                     continue
+                line = node.lineno
+                self.review.hit(node, seconds(self.time))
                 self.deliveries[path, line, fn.name] += 1
                 self.record("subscription", f"Подписка · {command} → {fn.name}", (path, line))
                 self.handler(path, fn, [command, value, json.loads(ch) if ch else None])
         finally:
             self.active.remove(signal)
 
-    def operation(self, ref, op, args, kwargs):
+    def branch(self, stmt, env):
+        self.review.branch(stmt, env, seconds(self.time))
+
+    def operation(self, ref, op, args, kwargs, node):
         if ref.key in self.timers:
             return self.timer_control(ref.key, op)
         device = self.devices[ref.key]
@@ -275,11 +283,14 @@ class Bench(Rules):
             popup = op in ("ShowPopup", "HidePopup")
             prop = PANEL[op] + (" " + display(value) if popup else "")
             screen = ("открыто" if op == "ShowPopup" else "закрыто") if popup else display(value)
+            self.review.hit(node, seconds(self.time))
+            self.review.write((ref.key, prop), f"{label} · {prop}", screen, self.site, seconds(self.time))
             self.panel[ref.key, prop] = dict(device=label, name=prop, value=screen, time=seconds(self.time))
             self.record("panel", f"{label} · {prop} → {screen}")
             self.track(ref, op, display(value), None)
             return
         if op in {"Send", "SendAndWait"}:
+            self.review.outputs.append((ref.key, op, args, kwargs, self.time))
             self.record("request", f"{label} · {op} · данные не отправлены")
             self.track(ref, op, "пакет", None)
             if op == "SendAndWait":
@@ -297,6 +308,9 @@ class Bench(Rules):
             self.record("read", f"{label} · {command} = {display(status['value'])}")
             return status["value"]
         value = scalar(arg(1, "value")) if op != "Update" else None
+        self.review.hit(node, seconds(self.time), feedback=signal in self.active)
+        if op == "Set":
+            self.review.write(signal, f"{label} · {command} {signal[2]}".strip(), value, self.site, seconds(self.time))
         self.track(ref, op, command, qualifier, signal in self.active)
         if op == "WriteStatus":
             self.receive(signal, value, "WriteStatus", self.site, repeated=False)
@@ -345,6 +359,8 @@ class Bench(Rules):
             repeat = timer["family"] == "Timer"
             timer["due"] = self.time + timer["delay"] if repeat else None
             self.record("timer", f"{timer['name']} · запуск {timer['count']}", (timer["path"], timer["line"]))
+            self.review.begin()
+            self.review.tick(timer, seconds(self.time))
             self.handler(timer["path"], timer["fn"],
                          [Ref(timer["id"]), timer["count"]] if repeat else [])
         self.record("clock", f"Прошло {span:g} с", ("", 1))
@@ -354,6 +370,7 @@ class Bench(Rules):
         if not btn:
             raise ProjectError("Событие отсутствует в проекте.")
         btn["count"] += 1
+        self.review.begin(("button", uid))
         ref = Ref(btn["device"])
         self.record("button", f"{self.devices[ref.key]['name']} · {btn['label']}", (btn["path"], btn["line"]))
         for path, fn in btn["handlers"]:
@@ -370,6 +387,7 @@ class Bench(Rules):
         except (Unsupported, KeyError) as error:
             raise ProjectError("Проверьте название статуса, значение и канал.") from error
         self.site = d["path"], d["line"]
+        self.review.begin(("status", signal, value))
         self.track(Ref(device), "Статус", signal[1], item.get("qualifier"))
         self.receive(signal, value, origin, self.site)
 
@@ -388,6 +406,7 @@ class Bench(Rules):
                     self.manual_status(item)
                 elif kind == "echo":
                     self.echo = item["enabled"] is True
+                    self.review.begin(("echo", self.echo))
                     self.record("control", "Автоответы " + ("включены" if self.echo else "выключены"), ("", 1))
                 elif kind == "test":
                     for event in self.buttons.values():
@@ -417,9 +436,9 @@ class Bench(Rules):
         timers = [{k: v for k, v in t.items() if k not in {"fn", "rest", "delay", "due"}} |
                   {"next": seconds(t["due"]) if t["due"] is not None else None,
                    "handler": f"{t['path']}:{t['fn'].lineno}:{t['name']}"} for t in self.timers.values()]
-        subscriptions = [dict(device=s[0], command=s[1], channel=s[2], path=path, line=line,
-                              handler=f"{path}:{fn.lineno}:{fn.name}", name=fn.name, count=self.deliveries[path, line, fn.name])
-                         for s, path, line, fn in self.subscriptions]
+        subscriptions = [dict(device=s[0], command=s[1], channel=s[2], path=path, line=node.lineno,
+                              handler=f"{path}:{fn.lineno}:{fn.name}", name=fn.name, count=self.deliveries[path, node.lineno, fn.name])
+                         for s, path, node, fn in self.subscriptions]
         alerts = [dict(data, count=self.traffic[key]["count"]) for (key, _), data in self.alerts.items()]
         # Equal windows over the entire run, including events that have left the visible log.
         width = max(1, (self.time + 59) // 60)
@@ -429,11 +448,35 @@ class Bench(Rules):
         return dict(time=seconds(self.time), samples=samples, buttons=buttons, timers=timers, subscriptions=subscriptions,
                     devices=list(self.devices.values()), signals=list(self.signals.values()),
                     panel=list(self.panel.values()), log=list(self.log), counts=dict(self.counts),
-                    alerts=alerts, warnings=list(self.warnings.values()), echo=self.echo, limited=self.limited)
+                    alerts=alerts, warnings=list(self.warnings.values()), echo=self.echo, limited=self.limited,
+                    findings=self.review.findings(self.limited))
+
+
+def run_model(project, actions):
+    try:
+        bench = Bench(project)
+        return bench, bench.run(actions)
+    except Limit as error:
+        raise ProjectError(str(error)) from error
 
 
 def simulate(project, actions):
-    try:
-        return Bench(project).run(actions)
-    except Limit as error:
-        raise ProjectError(str(error)) from error
+    return run_model(project, actions)[1]
+
+
+def repair_run(project, data):
+    """Rebuild the evidence on the server. Never trust a client-supplied diagnosis."""
+    actions = data.get("actions")
+    index = data.get("issue")
+    before, initial = run_model(project, actions)
+    if type(index) is not int or not any(f["issue"] == index and f["fix"] for f in initial["findings"]):
+        raise ProjectError("Выберите доступное исправление из завершённого прогона.")
+    issue = project.issues[index]
+    request = {"issue": index}
+    if issue["rule"] == "period" and "seconds" in data:
+        request["seconds"] = data["seconds"]
+    updated, report = repair(project, request, tested=True)
+    after, result = run_model(updated, actions)
+    report["indicator"] = verify_replay(before, after, issue)
+    report["replay"] = result
+    return updated, report

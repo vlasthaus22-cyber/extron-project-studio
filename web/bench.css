@@ -71,6 +71,54 @@
 .bench-guide p {
   flex: 1 1 540px;
 }
+.bench-finding,
+.bench-finding form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.bench-finding {
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.bench-finding > div {
+  flex: 1 1 365px;
+}
+.bench-finding small {
+  font-family: var(--mono);
+}
+.bench-finding label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.bench-finding input {
+  width: 110px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px;
+}
+.bench-finding .button {
+  align-self: end;
+  white-space: normal;
+}
+.bench-check [data-bdetails] {
+  text-decoration: underline;
+  font-weight: 600;
+}
+.bench-replay {
+  border-left: 4px solid var(--deck);
+  scroll-margin-block: 14px;
+}
+.bench-replay .bench-section {
+  border: 0;
+  padding: 14px 0 0;
+}
+.bench-replay .button-group {
+  margin: 16px 0 8px;
+}
 .bench-grid {
   display: grid;
   grid-template-columns: minmax(320px, 0.87fr) minmax(0, 1.58fr);

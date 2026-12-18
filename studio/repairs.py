@@ -40,6 +40,46 @@ def plain_statement(stmt):
     return stmt.lineno == stmt.end_lineno
 
 
+def repeated_subscription(stmt, tree, controls):
+    """Only collapse adjacent module registrations of a plain indicator callback."""
+    call = stmt.value
+    if not (stmt in tree.body and plain_statement(stmt) and method(call) == "SubscribeStatus"
+            and isinstance(call.func.value, ast.Name) and len(call.args) == 3 and not call.keywords
+            and isinstance(call.args[0], ast.Constant) and type(call.args[0].value) is str
+            and isinstance(call.args[1], ast.Constant) and call.args[1].value is None
+            and isinstance(call.args[2], ast.Name)):
+        return False
+    name = call.args[2].id
+    handlers = [fn for fn in tree.body if isinstance(fn, ast.FunctionDef) and fn.name == name]
+    if len(handlers) != 1:
+        return False
+    fn = handlers[0]
+    if fn.lineno >= stmt.lineno or fn.decorator_list or len(fn.args.args) != 3 or len(fn.body) != 1:
+        return False
+    body = fn.body[0]
+    op = body.value if isinstance(body, ast.Expr) else None
+    return (method(op) in UI_METHODS and isinstance(op.func.value, ast.Name)
+            and op.func.value.id in controls and op.func.value.id not in {a.arg for a in fn.args.args}
+            and len(op.args) == 1 and not op.keywords and isinstance(op.args[0], ast.Name)
+            and op.args[0].id == fn.args.args[1].arg)
+
+
+def indicator_branches(stmt, controls):
+    """Only allow opposite branches writing a literal to the very same widget."""
+    if len(stmt.body) != 1 or len(stmt.orelse) != 1:
+        return False
+    calls = []
+    for branch in [stmt.body[0], stmt.orelse[0]]:
+        call = branch.value if isinstance(branch, ast.Expr) else None
+        if not (method(call) in UI_METHODS and isinstance(call.func.value, ast.Name)
+                and call.func.value.id in controls and not call.keywords and len(call.args) == 1
+                and isinstance(call.args[0], ast.Constant) and type(call.args[0].value) in (str, int)):
+            return False
+        calls.append(call)
+    return (ast.dump(calls[0].func) == ast.dump(calls[1].func)
+            and calls[0].args[0].value != calls[1].args[0].value)
+
+
 def simple_timer(timer, fn, tree, rebound):
     if not just_polling(fn) or fn not in tree.body or len(timer.args) > 2:
         return False
@@ -82,7 +122,14 @@ def qualify_repairs(project):
         path = item["path"]
         candidate = project.repair_nodes.get(item["id"])
         tree = project.modules[path].tree
-        if rule == "period":
+        if rule == "condition":
+            first, other = candidate.test.values
+            item["manual"] = "Проверьте оба сравнения и назначение ветвей на стенде."
+            if indicator_branches(candidate, {name for p, name in controls if p == path}):
+                item["benchFix"] = f"Проверять оба значения для индикации · {ast.unparse(first)} or {first.left.id} == {other.value!r}"
+            else:
+                item["manual"] = f"Сверьте действия в ветвях. Возможная замена · {ast.unparse(first)} or {first.left.id} == {other.value!r}"
+        elif rule == "period":
             if candidate:
                 timer, fn = candidate
                 if simple_timer(timer, fn, tree, rebindings[path]):
@@ -93,7 +140,13 @@ def qualify_repairs(project):
             item["manual"] = "Проверьте обработчик вручную. Интервал может влиять на действия помимо простого опроса."
         elif rule == "duplicate":
             call = candidate.value
-            if (plain_statement(candidate) and fixed_call(call)
+            if (method(call) == "SubscribeStatus" and call.args and isinstance(call.args[-1], ast.Name)
+                    and call.args[-1].id not in rebindings[path]
+                    and repeated_subscription(candidate, tree, {name for p, name in controls if p == path})):
+                item["benchFix"] = "Оставить одну подписку для обновления индикации"
+                item["manual"] = "Подайте статус на стенде, чтобы подтвердить повторный вызов обработчика."
+                item["targets"] = [call.func.value.id]
+            elif (plain_statement(candidate) and fixed_call(call)
                     and (method(call) == "Update" or (method(call) in UI_METHODS
                          and (path, call.func.value.id) in controls))):
                 item["fix"] = "Убрать повтор, сохранив первый вызов"
@@ -191,7 +244,7 @@ def choose(project, request):
     return selected, label, text
 
 
-def repair(project, request):
+def repair(project, request, *, tested=False):
     """Create and re-analyze an isolated copy using only server-derived edit spans."""
     from .analyze import Analysis
     from .changes import hardware, make_plan, span
@@ -203,11 +256,15 @@ def repair(project, request):
     for issue in selected:
         path, rule = issue["path"], issue["rule"]
         info = dict(path=path, line=issue["line"], title=issue["title"])
-        if not issue.get("fix"):
+        action = issue.get("fix") or (tested and issue.get("benchFix"))
+        if not action:
             skipped.append(dict(info, reason=issue.get("manual", "Нет однозначной автоматической правки. " + issue["detail"])))
             continue
-        action = issue["fix"]
-        if rule == "period":
+        if rule == "condition":
+            first, other = project.repair_nodes[issue["id"]].test.values
+            start, _ = span(project.modules[path].text, other)
+            edits[path].append((start, start, first.left.id + " == "))
+        elif rule == "period":
             timer = issue["timer"]
             old = project.period_nodes[timer][2]
             periods[timer] = seconds
