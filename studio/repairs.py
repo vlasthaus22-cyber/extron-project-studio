@@ -12,9 +12,11 @@ DEFAULT_PERIOD = 10
 UI_METHODS = {"SetText", "SetState", "SetLevel"}
 
 
-def fixed_call(call):
+def fixed_call(call, imported=()):
     """No getters, dynamic receivers, evaluated arguments or embedded expressions."""
-    if not method(call) or not isinstance(call.func.value, ast.Name) or call.keywords or not call.args:
+    if not method(call) or call.keywords or not call.args:
+        return False
+    if not isinstance(call.func.value, ast.Name) and ast.unparse(call.func.value) not in imported:
         return False
     if method(call) == "Update":
         if not isinstance(call.args[0], ast.Constant) or type(call.args[0].value) is not str:
@@ -27,13 +29,13 @@ def fixed_call(call):
     return all(isinstance(a, ast.Constant) for a in call.args)
 
 
-def just_polling(fn):
+def just_polling(fn, imported):
     if not isinstance(fn, ast.FunctionDef):
         return False
     parts = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
     parts = [s for s in parts if not isinstance(s, ast.Pass)]
     return bool(parts) and all(isinstance(stmt, ast.Expr) and method(stmt.value) == "Update"
-                               and fixed_call(stmt.value) for stmt in parts)
+                               and fixed_call(stmt.value, imported) for stmt in parts)
 
 
 def plain_statement(stmt):
@@ -80,8 +82,8 @@ def indicator_branches(stmt, controls):
             and calls[0].args[0].value != calls[1].args[0].value)
 
 
-def simple_timer(timer, fn, tree, rebound):
-    if not just_polling(fn) or fn not in tree.body or len(timer.args) > 2:
+def simple_timer(timer, fn, tree, rebound, imported):
+    if not just_polling(fn, imported) or fn not in tree.body or len(timer.args) > 2:
         return False
     if ast.unparse(timer.func).split(".")[0] in rebound:
         return False
@@ -99,7 +101,7 @@ def qualify_repairs(project):
     """Attach human-readable decisions to issues. AST nodes stay on the server."""
     controls = {(d.info["path"], d.info["name"]) for d in project.devices
                 if d.info["family"] in {"Button", "Label", "Level", "Slider"} and d.info["moduleLevel"]}
-    references, rebindings = {}, {}
+    references, rebindings, imported = {}, {}, {}
     external = set()
     for path, module in project.modules.items():
         references[path] = Counter()
@@ -115,6 +117,10 @@ def qualify_repairs(project):
                 external.add(node.attr)
             elif isinstance(node, ast.alias):
                 external.add(node.name.split(".")[-1])
+        imported[path] = {name for name in project.imported_devices.get(path, {})
+                          if name.split(".")[0] not in rebindings[path]}
+        controls.update((path, name) for name in imported[path]
+                        if project.imported_devices[path][name]["family"] in {"Button", "Label", "Level", "Slider"})
     for item in project.issues:
         rule = item["rule"]
         if not rule:
@@ -132,9 +138,9 @@ def qualify_repairs(project):
         elif rule == "period":
             if candidate:
                 timer, fn = candidate
-                if simple_timer(timer, fn, tree, rebindings[path]):
+                if simple_timer(timer, fn, tree, rebindings[path], imported[path]):
                     item["fix"] = "Изменить только период опроса"
-                    item["targets"] = sorted({s.value.func.value.id for s in fn.body
+                    item["targets"] = sorted({ast.unparse(s.value.func.value) for s in fn.body
                                               if isinstance(s, ast.Expr) and method(s.value) == "Update"})
                     continue
             item["manual"] = "Проверьте обработчик вручную. Интервал может влиять на действия помимо простого опроса."
@@ -146,11 +152,11 @@ def qualify_repairs(project):
                 item["benchFix"] = "Оставить одну подписку для обновления индикации"
                 item["manual"] = "Подайте статус на стенде, чтобы подтвердить повторный вызов обработчика."
                 item["targets"] = [call.func.value.id]
-            elif (plain_statement(candidate) and fixed_call(call)
+            elif (plain_statement(candidate) and fixed_call(call, imported[path])
                     and (method(call) == "Update" or (method(call) in UI_METHODS
-                         and (path, call.func.value.id) in controls))):
+                         and (path, ast.unparse(call.func.value)) in controls))):
                 item["fix"] = "Убрать повтор, сохранив первый вызов"
-                item["targets"] = [call.func.value.id]
+                item["targets"] = [ast.unparse(call.func.value)]
             else:
                 item["manual"] = "Повтор может быть нужен устройству или аргументы могут вычисляться заново."
         elif rule == "feedback":
@@ -161,12 +167,12 @@ def qualify_repairs(project):
                     and references[path][fn.name] == 1 and len(sub.args) == 3 and not sub.keywords
                     and isinstance(sub.args[1], ast.Constant) and sub.args[1].value is None
                     and isinstance(sub.args[2], ast.Name) and sub.args[2].id == fn.name
-                    and fixed_call(call) and stmt and plain_statement(stmt)
+                    and fixed_call(call, imported[path]) and stmt and plain_statement(stmt)
                     and (len(call.args) == 1 or (isinstance(call.args[1], ast.Constant)
                                                  and call.args[1].value is None))):
                 project.repair_nodes[item["id"]] = stmt
                 item["fix"] = "Убрать повторный запрос из обработчика ответа, сохранив подписку"
-                item["targets"] = [call.func.value.id]
+                item["targets"] = [ast.unparse(call.func.value)]
             else:
                 item["manual"] = "Сверьте каналы, условие запроса и другие места вызова обработчика."
         elif rule == "loop":

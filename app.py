@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import re
+import sys
 import threading
 import uuid
 import webbrowser
@@ -125,7 +126,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/1.0"
+    server_version = "ExtronStudio/1.0.1"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -167,7 +168,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path in ASSETS:
                 filename, mime = ASSETS[url.path]
-                self.respond((ROOT / "web" / filename).read_bytes(), mime)
+                content = (ROOT / "web" / filename).read_bytes()
+                if url.path == "/" and self.server.offline:
+                    content = content.replace(b'<html lang="ru">', b'<html lang="ru" data-offline>', 1)
+                self.respond(content, mime)
                 return
             query = parse_qs(url.query)
             if url.path == "/api/source":
@@ -210,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
                       HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def action(self, action):
+        if self.server.offline and action in {"/api/engineer-models", "/api/engineer-ask"}:
+            raise ProjectError("Закрытый режим. Обращения к сервисам моделей отключены. Используйте автономный разбор.")
         if action == "/api/upload":
             raw = self.body(MAX_UPLOAD)
             name = unquote(self.headers.get("X-Project-Name", "Проект"))[:120]
@@ -334,10 +340,16 @@ def main():
     parser = argparse.ArgumentParser(description="Локальная студия проектов Extron Global Scripter")
     parser.add_argument("--port", type=int, default=0, help="Порт сервера. По умолчанию выбирается свободный.")
     parser.add_argument("--no-browser", action="store_true", help="Не открывать браузер автоматически.")
+    parser.add_argument("--offline", action="store_true", help="Запретить обращения к моделям. В переносной сборке включено всегда.")
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.offline = args.offline or bool(getattr(sys, "frozen", False))
         url = f"http://127.0.0.1:{server.server_port}/"
-        print(f"Extron Project Studio · {url}\nДля завершения нажмите Ctrl+C.", flush=True)
+        print(f"Extron Project Studio 1.0.1 · {url}", flush=True)
+        if server.offline:
+            print("Закрытый режим. Сервисы моделей отключены.", flush=True)
+        print("Оставьте это окно открытым. Если браузер не открылся, скопируйте адрес выше.\n"
+              "Для завершения нажмите Ctrl+C.", flush=True)
         if not args.no_browser:
             threading.Timer(0.25, webbrowser.open, args=(url,)).start()
         try:

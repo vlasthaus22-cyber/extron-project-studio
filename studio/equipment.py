@@ -4,7 +4,7 @@ import configparser
 import json
 import re
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 
 
@@ -21,6 +21,59 @@ def local_path(modules, owner, name):
         for option in (path + ".py", path + "/__init__.py"):
             if option in modules:
                 return option
+
+
+def imported_devices(project):
+    """Resolve local module aliases and unambiguous star imports without importing Python."""
+    devices = defaultdict(dict)
+    for item in project.devices:
+        d = item.info
+        if d["moduleLevel"] and d["name"].isidentifier():
+            devices[d["path"]][d["name"]] = d
+    return imported_members(project.modules, devices)
+
+
+def imported_members(modules, members):
+    result = defaultdict(dict)
+    written = {}
+    for path, module in modules.items():
+        counts = Counter()
+        for node in ast.walk(module.tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                counts[node.id] += 1
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                counts[node.name] += 1
+            elif isinstance(node, ast.alias):
+                counts[node.asname or node.name.split(".")[0]] += 1
+        written[path] = counts
+    for path, module in modules.items():
+        for node in module.tree.body:
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            prefix = ""
+            if isinstance(node, ast.ImportFrom):
+                prefix = "." * node.level + (node.module + "." if node.module else "")
+            for item in node.names:
+                star = item.name == "*"
+                alias = item.asname or item.name
+                root = alias.split(".")[0]
+                if written[path][root] != 1:
+                    continue
+                if isinstance(node, ast.ImportFrom) and node.module and not star:
+                    source = local_path(modules, path, prefix[:-1])
+                    if item.name in members.get(source, {}) and written[source][item.name] == 1:
+                        result[path][alias] = members[source][item.name]
+                        continue
+                origin = local_path(modules, path, prefix[:-1] if star else prefix + item.name)
+                if not origin or (star and written[origin]["__all__"]):
+                    continue
+                for name, info in members.get(origin, {}).items():
+                    if written[origin][name] != 1:
+                        continue
+                    if star and (name.startswith("_") or written[path][name]):
+                        continue
+                    result[path][name if star else alias + "." + name] = info
+    return result
 
 
 def module_links(modules, module):

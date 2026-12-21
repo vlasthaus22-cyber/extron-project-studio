@@ -92,6 +92,16 @@ class Rules:
 
         if isinstance(node, ast.Name):
             return self.resolve(path, node.id, env)
+        if isinstance(node, ast.Attribute):
+            name = dotted(node)
+            if name.split(".")[0] not in env and (path, name) in self.bindings and ast.unparse(node) == name:
+                return self.bindings[path, name]
+            if node.attr == "ID":
+                ref = read(node.value)
+                number = self.devices.get(ref.key, {}).get("number") if isinstance(ref, Ref) else None
+                if number and str(number).isdecimal():
+                    return int(number)
+            raise Unsupported(f"Свойство {name} не определено на стенде.")
         if isinstance(node, ast.Constant):
             return scalar(node.value)
         if isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) <= 256:
@@ -143,7 +153,8 @@ class Rules:
         root = name.split(".")[0]
         if not name:
             raise Unsupported("Вычисляемый вызов не моделируется.")
-        if isinstance(node.func, ast.Attribute) and (root in env or (path, root) in self.bindings):
+        if isinstance(node.func, ast.Attribute) and (root in env or (path, root) in self.bindings
+                                                    or (path, dotted(node.func.value)) in self.bindings):
             target = self.expr(path, node.func.value, env)
             self.site = path, node.lineno
             if isinstance(target, Ref):
@@ -155,6 +166,9 @@ class Rules:
         if root in env:
             raise Unsupported(f"Неизвестный вызов {name}.")
         if not self.index.writes[path][name] and not kwargs:
+            if name == "print":
+                self.record("debug", "Печать в консоль пропущена.")
+                return None
             if name == "range" and 1 <= len(args) <= 3 and all(type(x) is int for x in args):
                 return range(*args)
             if name == "len" and len(args) == 1:

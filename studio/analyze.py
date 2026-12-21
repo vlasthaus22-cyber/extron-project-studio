@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 
 from .project import decode_source
 from .inspection import inspect_project
-from .equipment import enrich, module_links, local_path
+from .equipment import enrich, imported_devices, module_links, local_path
 from .repairs import qualify_repairs
 
 
@@ -439,6 +439,7 @@ class Analysis:
             except (UnicodeError, ValueError, SyntaxError, LookupError, RecursionError) as error:
                 self.warnings.append({"path": path, "line": getattr(error, "lineno", None), "message": str(error)})
         self.devices = [device for module in self.modules.values() for device in find_devices(module)]
+        self.imported_devices = imported_devices(self)
         enrich(self)
         for module in self.modules.values():
             known_names = set(module.aliases) | {node.name for node in ast.walk(module.tree) if isinstance(node, DEFINITIONS)} | {"self"}

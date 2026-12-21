@@ -72,11 +72,16 @@ function notify(message = "", error = false) {
 }
 
 async function api(route, data, config = {}) {
-  const response = await fetch(`/api/${route}`, {
-    method: "POST",
-    headers: { "X-Studio-Request": "1", ...(config.headers || (config.body ? {} : { "Content-Type": "application/json" })) },
-    body: config.body || JSON.stringify(data || {}),
-  });
+  let response;
+  try {
+    response = await fetch(`/api/${route}`, {
+      method: "POST",
+      headers: { "X-Studio-Request": "1", ...(config.headers || (config.body ? {} : { "Content-Type": "application/json" })) },
+      body: config.body || JSON.stringify(data || {}),
+    });
+  } catch {
+    throw new Error("Нет связи с программой. Проверьте окно запуска и откройте в браузере адрес 127.0.0.1 с указанным в нём портом.");
+  }
   if (!response.ok) {
     const problem = await response.json().catch(() => ({}));
     throw new Error(problem.error || "Студия не ответила. Проверьте окно запуска.");

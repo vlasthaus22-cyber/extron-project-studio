@@ -13,6 +13,7 @@ const benchTypes = {
   control: "Управление",
   clock: "Время",
   warning: "Проверить",
+  debug: "Отладка",
 };
 const benchFilters = {
   all: "Все",
@@ -390,6 +391,14 @@ function benchView() {
       )
     );
   const d = session.data;
+  const noEvents = !d.buttons.length && !d.timers.length && !d.subscriptions.length;
+  const help = noEvents || d.limited ? `<section class="bench-section">
+    <h2>${noEvents ? "Нет распознанных кнопок, таймеров или подписок" : "Прогон остановлен по лимиту"}</h2>
+    <p class="prose">${noEvents ? "Проверьте, что загружены все модули, включая main.py и объявления устройств. Динамические регистрации и обработчики внутри классов могут быть недоступны на стенде." :
+      "Вернитесь на шаг назад и задайте меньший интервал. В диагностике можно проверить частый опрос по коду."}</p>
+    ${d.warnings.slice(0,3).map(w => `<p class="prose">${esc(w.text)} ${benchLink(w)}</p>`).join("")}
+    ${button("Открыть диагностику", "bench-review", {small:true})}
+    </section>` : "";
   return `${heading}<div class="test-bench">
     <div class="bench-console">
     <div><small>Виртуальное время</small><strong id="bench-time">${benchTime(d.time)}</strong></div>
@@ -400,7 +409,7 @@ function benchView() {
     <button data-bback ${session.actions.length ? "" : "disabled"}>Шаг назад</button><button data-breset>Сброс</button></div></div>
     <div class="bench-guide"><p>Минутный прогон проверяет события кнопок, подаёт пробные On и Off для питания и отключения звука или видео и продвигает часы на 60 с. Связи с оборудованием нет.</p>
     ${loaded.original ? button("Сравнить с оригиналом", "bench-compare", { small: true, attrs: session.actions.length ? "" : "disabled" }) : ""}</div>
-    ${d.limited ? '<p class="notice">Достигнут предел проверки. Вернитесь на шаг назад или сбросьте стенд.</p>' : ""}
+    ${help}
     ${benchReplay(session) || benchDiagnosis(session)}
     ${benchBaseline(session)}
     <div class="bench-grid">

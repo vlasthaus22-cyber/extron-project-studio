@@ -2,6 +2,8 @@
 
 (() => {
   const box = $("#engineer");
+  const offline = document.documentElement.hasAttribute("data-offline");
+  if (offline) $("#engineer-open").textContent = "Инженер · офлайн";
   const services = { rules: "Без модели", ollama: "Ollama", openai: "OpenAI" };
   const prompts = ["Найди ошибки и спам в проекте", "Проверь кнопку 1 и питание", "Объясни связи модулей"];
   const counters = { button: "Кнопки", request: "Команды", timer: "Таймеры", status: "Ответы",
@@ -26,6 +28,8 @@
   const script = s => s.turn?.scenario || s.turn?.local;
 
   function settings(s) {
+    if (offline) return `<strong>Закрытый режим</strong>
+      <p>Работают локальные правила, виртуальные тесты и исправления. Обращения к моделям отключены.</p>`;
     const using = s.provider !== "rules", cloud = s.provider === "openai";
     return `<section class="ai-settings">
       <label>Режим<select id="ai-provider">${opts({rules:"Автономный разбор",ollama:"На компьютере · Ollama",openai:"Облако · OpenAI"}, s.provider)}</select></label>
@@ -105,7 +109,7 @@
     if (!active(s)) return;
     const old = $("#ai-thread")?.scrollTop || 0;
     const t = s.turn;
-    box.innerHTML = `<header><div><h2 id="engineer-title">ИИ-инженер</h2><p>${esc(owner.project.name)}</p></div>
+    box.innerHTML = `<header><div><h2 id="engineer-title">${offline ? "Инженер · офлайн" : "ИИ-инженер"}</h2><p>${esc(owner.project.name)}</p></div>
       ${cmd("close","Закрыть")}</header>
       <div id="ai-thread">
       <fieldset ${s.busy || s.pending ? "disabled" : ""}>${settings(s)}</fieldset>

@@ -6,6 +6,7 @@ from collections import Counter, deque
 from .alignment import Index
 from .analyze import EVENTS, dotted, target_assign, resolve_alias
 from .bench_review import RunReview, verify_replay
+from .equipment import imported_members
 from .inspection import argument, method
 from .project import ProjectError
 from .repairs import repair
@@ -63,6 +64,10 @@ class Bench(Rules):
         self.samples, self.deliveries = Counter(), Counter()
         self.warnings, self.traffic, self.alerts = {}, {}, {}
         self.active = set()
+        for path, names in project.imported_devices.items():
+            for name, d in names.items():
+                if (d["path"], d["name"]) in self.index.devices:
+                    self.bindings[path, name] = Ref(d["path"] + ":" + d["name"])
         for (path, name), d in self.index.devices.items():
             ref = Ref(d["path"] + ":" + d["name"])
             self.bindings[path, name] = ref
@@ -71,6 +76,7 @@ class Bench(Rules):
                                          line=d["line"], number=fields.get("Номер"), model=d["model"])
         for warning in project.warnings:
             self.warn("Файл пропущен при анализе.", (warning["path"], warning["line"]))
+        self.bind_groups()
         for path, module in project.modules.items():
             self.discover(path, module)
         known = {(path, fn.lineno) for b in self.buttons.values() for path, fn in b["handlers"]}
@@ -97,17 +103,31 @@ class Bench(Rules):
         key = path, line, message
         if key not in self.warnings:
             if len(self.warnings) >= 100:
-                raise Limit("Слишком много нераспознанных событий.")
+                if "overflow" not in self.warnings:
+                    text = "Показаны первые 100 пропусков. Стенд продолжает проверку распознанных событий."
+                    self.warnings["overflow"] = dict(text=text, path=path, line=line)
+                    self.record("warning", text, (path, line))
+                return
             self.warnings[key] = dict(text=message, path=path, line=line)
             self.record("warning", message, key[:2])
 
+    def bind_groups(self):
+        groups = {}
+        for path, module in self.project.modules.items():
+            for stmt in module.tree.body:
+                name, value = target_assign(stmt)
+                if (name and self.index.writes[path][name] == 1 and isinstance(value, (ast.List, ast.Tuple))
+                        and 0 < len(value.elts) <= 256):
+                    refs = [self.bindings.get((path, ast.unparse(x))) for x in value.elts]
+                    if all(isinstance(x, Ref) for x in refs):
+                        self.bindings[path, name] = refs
+                        groups.setdefault(path, {})[name] = refs
+        if groups:
+            for path, names in imported_members(self.project.modules, groups).items():
+                for name, refs in names.items():
+                    self.bindings.setdefault((path, name), refs)
+
     def discover(self, path, module):
-        for stmt in module.tree.body:
-            name, value = target_assign(stmt)
-            if name and isinstance(value, (ast.List, ast.Tuple)) and len(value.elts) <= 256:
-                refs = [self.bindings.get((path, dotted(x))) for x in value.elts]
-                if refs and all(isinstance(x, Ref) for x in refs):
-                    self.bindings[path, name] = refs
         for fn in module.tree.body:
             if not isinstance(fn, ast.FunctionDef):
                 continue
@@ -160,11 +180,13 @@ class Bench(Rules):
                         raise Unsupported("Не найден обработчик подписки.")
                     signal = self.signal(ref, parameter(first), parameter(argument(node, 1, "qualifier")))
                     self.subscriptions.append((signal, path, node, handler))
-                except Unsupported as exc:
+                except (Unsupported, Limit) as exc:
                     self.warn(str(exc), (path, node.lineno))
             elif isinstance(ref, Ref):
                 try:
                     self.signal(ref, parameter(first), parameter(argument(node, 2 if m in {"Set", "WriteStatus"} else 1, "qualifier")))
+                except Limit as error:
+                    self.warn(str(error), (path, node.lineno))
                 except Unsupported:
                     pass
         self.discover_timers(path, module)

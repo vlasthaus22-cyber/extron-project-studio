@@ -11,4 +11,5 @@ __pycache__/
 /projects/
 /test-results/
 /output/pdf/
+/output/Extron-Project-Studio-*/
 /tmp/pdfs/
