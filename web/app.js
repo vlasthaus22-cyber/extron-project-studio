@@ -110,6 +110,7 @@ function changePage(page) {
 function chrome() {
   document.body.dataset.page = state.page;
   $("#docs").disabled = !current();
+  $("#engineer-open").disabled = !current() || state.busy;
   $("#open-project").textContent = current() && !current().demo ? "Проекты" : "Открыть проект";
   $("#open-project").setAttribute("aria-current", state.page === "overview" ? "page" : "false");
   $("#nav").innerHTML = Object.entries(nav).filter(([id]) => id !== "overview").map(([id, [label]]) =>

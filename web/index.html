@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/review.css">
   <link rel="stylesheet" href="/map.css">
   <link rel="stylesheet" href="/bench.css">
+  <link rel="stylesheet" href="/engineer.css">
   <script src="/bench.js" defer></script>
   <script src="/review.js" defer></script>
   <script src="/repair.js" defer></script>
@@ -19,6 +20,7 @@
   <script src="/views.js" defer></script>
   <script src="/map.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/engineer.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Перейти к содержимому</a>
@@ -26,6 +28,7 @@
     <a class="wordmark" href="#room" aria-label="Схема — макетная"><i aria-hidden="true"></i>Схема</a>
     <nav id="nav" class="navigation" aria-label="Разделы"></nav>
     <div class="tools">
+      <button id="engineer-open" type="button" aria-haspopup="dialog" aria-controls="engineer">ИИ-инженер</button>
       <button id="docs" type="button" data-action="docs">Описание проекта</button>
       <a href="#overview" id="open-project">Открыть проект</a>
     </div>
@@ -35,6 +38,7 @@
     <section id="view" aria-label="Рабочая область"></section>
   </main>
   <dialog id="documentation" aria-labelledby="doc-title"></dialog>
+  <dialog id="engineer" aria-labelledby="engineer-title"></dialog>
   <input id="folder" type="file" webkitdirectory multiple hidden>
   <input id="archive" type="file" accept=".zip,.gs,application/zip" hidden>
   <dialog id="source-dialog" aria-labelledby="source-title">

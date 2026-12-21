@@ -21,6 +21,7 @@ from studio.project import MAX_UPLOAD, ProjectError, collect_files, decode_sourc
 from studio.repairs import repair
 from studio.alignment import align, proposals
 from studio.bench import repair_run, simulate
+from studio import ai_models, engineer
 
 
 ROOT = Path(__file__).resolve().parent
@@ -33,6 +34,8 @@ ASSETS = {
     "/review.js": ("review.js", "text/javascript; charset=utf-8"),
     "/bench.js": ("bench.js", "text/javascript; charset=utf-8"),
     "/bench.css": ("bench.css", "text/css; charset=utf-8"),
+    "/engineer.js": ("engineer.js", "text/javascript; charset=utf-8"),
+    "/engineer.css": ("engineer.css", "text/css; charset=utf-8"),
     "/alignment.js": ("alignment.js", "text/javascript; charset=utf-8"),
     "/repair.js": ("repair.js", "text/javascript; charset=utf-8"),
     "/review.css": ("review.css", "text/css; charset=utf-8"),
@@ -48,8 +51,8 @@ def register(project):
     with LOCK:
         key = uuid.uuid4().hex
         PROJECTS[key] = project
-        # Two projects, their originals and previews, plus room for a new upload or demo pair.
-        while len(PROJECTS) > 8:
+        # Two projects, their originals, repair and engineer previews, plus a new demo pair.
+        while len(PROJECTS) > 10:
             PROJECTS.popitem(last=False)
         return key
 
@@ -122,7 +125,7 @@ def ast_import(module, node):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ExtronStudio/0.11"
+    server_version = "ExtronStudio/1.0"
 
     def log_message(self, fmt, *args):
         if len(args) > 1 and str(args[1]).startswith("5"):
@@ -217,6 +220,25 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"id": register(project), "project": project.view()})
             return
         data = json.loads(self.body(256 * 1024) or b"{}")
+        if action == "/api/engineer-models":
+            self.json(dict(models=ai_models.models(data.get("provider"))))
+            return
+        if action in ("/api/engineer", "/api/engineer-ask"):
+            project = load_project(data.get("id"))
+            review = engineer.analyze(project, data)
+            if action == "/api/engineer-ask":
+                self.json(ai_models.consult(project, data, review))
+            else:
+                del review["catalog"]
+                self.json(review)
+            return
+        if action == "/api/engineer-fix":
+            project = load_project(data.get("id"))
+            updated, report = engineer.improve(project, data)
+            updated.is_repaired = True
+            report["copy"] = dict(id=register(updated), project=updated.view())
+            self.json(report)
+            return
         if action == "/api/bench":
             project = load_project(data.get("id"))
             self.json(simulate(project, data.get("actions", [])))

@@ -1,7 +1,7 @@
 "use strict";
 
 function projectIds(loaded) {
-  return [loaded?.id, loaded?.original?.id, loaded?.report?.copy?.id].filter(Boolean);
+  return [loaded?.id, loaded?.original?.id, loaded?.report?.copy?.id, loaded?.engineer?.draft?.copy?.id].filter(Boolean);
 }
 
 function repairPanel(loaded) {
@@ -109,9 +109,9 @@ function runRepair(issue) {
   });
 }
 
-function switchCopy(loaded, undo) {
+function switchCopy(loaded, undo, prepared = null) {
   if (state.busy) return;
-  const next = undo ? loaded.original : loaded.report?.copy;
+  const next = undo ? loaded.original : prepared || loaded.report?.copy;
   if (!next) return;
   if (
     (historyPlans.size ||
@@ -120,6 +120,10 @@ function switchCopy(loaded, undo) {
     !window.confirm("При смене проекта сбросятся черновики и история планов правок. Продолжить?")
   )
     return;
+  const draft = loaded.engineer?.draft?.copy;
+  if (draft && draft !== next) release([draft.id]);
+  if (loaded.engineer) delete loaded.engineer.draft;
+  if (prepared && loaded.report?.copy) dismissResult(loaded);
   if (undo) {
     release([loaded.id, loaded.report?.copy?.id].filter(Boolean));
   } else {
